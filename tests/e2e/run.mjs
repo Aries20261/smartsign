@@ -257,6 +257,15 @@ await test('Shortlink: kunjungan via QR (?q=1) tercatat sebagai sumber qr', asyn
   await sleep(800);
   assert(Number(psql(`select count(*) from click_events c join links l on l.id = c.link_id where l.slug = '${link.slug}' and c.source = 'qr'`)) >= 1, 'sumber qr tidak tercatat');
 });
+await test('Detail shortlink: statistik 30 hari dihitung (sumber qr & langsung, perangkat)', async () => {
+  const g = await alice.api('link.get', { id: link.id });
+  assert(g.link && g.link.id === link.id && g.link.canEdit === true, 'data link detail salah');
+  assert(g.stats.total >= 2 && g.stats.totalQr >= 1, 'total statistik salah: ' + JSON.stringify({ t: g.stats.total, qr: g.stats.totalQr }));
+  assert(g.stats.series.length === 30 && g.stats.series.reduce((a, x) => a + x.total, 0) === g.stats.total, 'seri harian tidak cocok dengan total');
+  assert(g.stats.sources.some((x) => x.key === 'qr') && g.stats.devices.length >= 1, 'dimensi statistik kosong');
+  const ws = await alice.api('link.stats', { days: 30 });
+  assert(ws.topLinks.some((x) => x.id === link.id), 'top link tidak memuat link ini');
+});
 await test('Shortlink: bot/crawler tidak dihitung', async () => {
   const before = Number(psql(`select click_count from links where slug = '${link.slug}'`));
   await anon.get('/' + link.slug, { headers: { 'user-agent': 'facebookexternalhit/1.1' } });
@@ -541,6 +550,7 @@ await test('Undang anggota (viewer), terima undangan sebagai akun baru', async (
 await test('RBAC: viewer hanya bisa membaca', async () => {
   assert((await bob.api('link.list', {})).total >= 1, 'viewer tidak bisa membaca link');
   await bob.fail('link.create', { destination: 'https://example.com', title: 'Coba' }, 'FORBIDDEN');
+  await bob.fail('link.delete', { id: link.id }, 'FORBIDDEN');
   await bob.fail('doc.uploadUrl', { fileName: 'a.pdf', size: 100 }, 'FORBIDDEN');
   await bob.fail('team.list', {}, 'FORBIDDEN');
   await bob.fail('doc.download', { id: docId, which: 'final' }, 'FORBIDDEN');
@@ -568,6 +578,22 @@ await test('Ubah peran anggota mencabut sesi anggota', async () => {
   await alice.api('team.role', { membershipId: m.membershipId || m.id, role: 'editor' });
   const me = await bob.raw('auth.me', {});
   assert(!me.ok || me.data.me.role === 'editor', 'peran tidak berubah');
+});
+await test('Hapus shortlink: hanya pemilik/admin, dicek di server', async () => {
+  await bob.api('auth.login', { email: emails.bob, password: PW }); // sesi bob dicabut saat perannya diubah (kini editor)
+  const own = await alice.api('link.create', { destination: 'https://example.com/hapus', title: 'Akan dihapus' });
+  await bob.fail('link.delete', { id: own.link.id }, 'FORBIDDEN'); // editor bukan pemilik
+  await bob.fail('link.status', { id: own.link.id, status: 'dihapus' }, 'FORBIDDEN');
+  await carol.fail('link.delete', { id: own.link.id }, 'NOT_FOUND'); // ruang kerja lain
+  await new Client().fail('link.delete', { id: own.link.id }, 'UNAUTHORIZED'); // tanpa login
+  const mine = await bob.api('link.create', { destination: 'https://example.com/bob', title: 'Milik Bob' });
+  await bob.api('link.delete', { id: mine.link.id }); // pemilik boleh
+  await alice.api('link.delete', { id: own.link.id }); // admin boleh
+  await alice.fail('link.get', { id: own.link.id }, 'NOT_FOUND');
+  await alice.fail('link.delete', { id: own.link.id }, 'NOT_FOUND');
+  assert((await alice.api('link.list', { q: own.link.slug })).total === 0, 'link terhapus masih tampil di daftar');
+  assert((await anon.get('/' + own.link.slug)).status !== 302 || (await anon.get('/' + own.link.slug)).headers.get('location') !== 'https://example.com/hapus', 'link terhapus masih mengarah ke tujuan');
+  await alice.fail('link.create', { destination: 'https://example.com/x', title: 'Slug lama', slug: own.link.slug }, 'CONFLICT');
 });
 await test('Supabase REST langsung (anon key) tidak bisa membaca tabel', async () => {
   for (const t of ['links', 'documents', 'signers', 'audit_log', 'profiles']) {

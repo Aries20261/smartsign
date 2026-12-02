@@ -271,6 +271,10 @@ export async function setLinkStatus(p: any, u: Ctx) {
   invalidateLinkCache(l.slug);
   return { ok: true, status };
 }
+/** Hapus (soft delete) dari daftar maupun detail. Otorisasi di server: hanya pemilik tautan (editor) atau admin ruang kerja. */
+export async function deleteLink(p: any, u: Ctx) {
+  return setLinkStatus({ id: p.id, status: 'dihapus' }, u);
+}
 export async function listLinks(p: any, u: Ctx) {
   const q = str(p.q, 100).toLowerCase(), status = str(p.status, 20), tag = str(p.tag, 40).toLowerCase();
   const { page, pageSize, offset } = paginate(p);
@@ -280,21 +284,27 @@ export async function listLinks(p: any, u: Ctx) {
     ${tag ? sql`and (', ' || lower(tags) || ',') like ${'%, ' + tag + ',%'}` : sql``}
     ${bool(p.mine) ? sql`and owner_id = ${u.userId}` : sql``}
     ${q ? sql`and lower(title || ' ' || slug || ' ' || destination || ' ' || campaign || ' ' || tags) like ${'%' + q.replace(/[%_\\]/g, '\\$&') + '%'}` : sql``}`;
-  const [c] = await sql`select count(*)::int as n from links where ${where}`;
-  const rows = await sql`select * from links where ${where} order by ${str(p.sort, 20) === 'clicks' ? sql`click_count desc, created_at desc` : sql`created_at desc`} limit ${pageSize} offset ${offset}`;
+  const [[c], rows] = await Promise.all([
+    sql`select count(*)::int as n from links where ${where}`,
+    sql`select * from links where ${where} order by ${str(p.sort, 20) === 'clicks' ? sql`click_count desc, created_at desc` : sql`created_at desc`} limit ${pageSize} offset ${offset}`
+  ]);
   return { rows: rows.map((l) => linkView(l, u)), total: c.n, page, pageSize };
 }
 export async function getLink(p: any, u: Ctx) {
   const l = await getWsLink(p.id, u);
   const sql = db();
-  const versions = await sql`select v.field, v.old_value, v.new_value, v.source, v.created_at, coalesce(pr.nama, 'sistem') as by
-    from link_versions v left join profiles pr on pr.id = v.created_by where v.link_id = ${l.id} order by v.id desc limit 50`;
-  const codes = await sql`select id, format, version, design, created_at from code_assets where link_id = ${l.id} and status = 'aktif' order by version desc`;
+  // Riwayat, versi desain, dan statistik tidak saling bergantung: ambil paralel (tautan sudah divalidasi di atas).
+  const [versions, codes, stats] = await Promise.all([
+    sql`select v.field, v.old_value, v.new_value, v.source, v.created_at, coalesce(pr.nama, 'sistem') as by
+      from link_versions v left join profiles pr on pr.id = v.created_by where v.link_id = ${l.id} order by v.id desc limit 50`,
+    sql`select id, format, version, design, created_at from code_assets where link_id = ${l.id} and status = 'aktif' order by version desc`,
+    statsCore(u, 30, l.id)
+  ]);
   return {
     link: linkView(l, u),
     versions: versions.map((v) => ({ field: v.field, oldValue: v.oldValue, newValue: v.newValue, source: v.source, at: v.createdAt, by: v.by })),
     codes: codes.map((c) => ({ id: c.id, format: c.format, version: c.version, design: c.design, createdAt: c.createdAt })),
-    stats: await linkStats({ linkId: l.id, days: 30 }, u)
+    stats
   };
 }
 export async function exportLinks(_p: any, u: Ctx) {
@@ -309,29 +319,39 @@ export async function linkStats(p: any, u: Ctx) {
   const days = int(p.days, 30, 1, 365);
   const linkId = str(p.linkId, 40);
   if (linkId) await getWsLink(linkId, u);
+  return statsCore(u, days, linkId);
+}
+/** Agregasi klik dalam 3 kueri paralel (sebelumnya 10): seri harian, total, dan semua dimensi sekaligus. linkId harus sudah divalidasi. */
+async function statsCore(u: Ctx, days: number, linkId: string) {
   const sql = db();
   const lf = linkId ? sql`and link_id = ${linkId}` : sql``;
   const base = sql`workspace_id = ${u.workspaceId} and result = 'redirect' and at >= now() - make_interval(days => ${days}) ${lf}`;
-  const [series, tot, dev, os, br, ref, src, ctry, camp, top] = await Promise.all([
+  const [series, tot, dims] = await Promise.all([
     sql`select d::date::text as date, coalesce(c.total, 0)::int as total, coalesce(c.qr, 0)::int as qr
         from generate_series((now() at time zone 'Asia/Jakarta')::date - ${days - 1}::int, (now() at time zone 'Asia/Jakarta')::date, interval '1 day') d
         left join (select day, count(*) as total, count(*) filter (where source = 'qr') as qr from click_events where ${base} group by day) c on c.day = d::date order by d`,
     sql`select count(*)::int as total, count(*) filter (where source = 'qr')::int as qr, count(distinct nullif(visitor_hash, ''))::int as uniq from click_events where ${base}`,
-    sql`select coalesce(nullif(device, ''), 'tidak diketahui') as key, count(*)::int as count from click_events where ${base} group by 1 order by 2 desc limit 8`,
-    sql`select coalesce(nullif(os, ''), 'tidak diketahui') as key, count(*)::int as count from click_events where ${base} group by 1 order by 2 desc limit 8`,
-    sql`select coalesce(nullif(browser, ''), 'tidak diketahui') as key, count(*)::int as count from click_events where ${base} group by 1 order by 2 desc limit 8`,
-    sql`select coalesce(nullif(referrer, ''), 'langsung / tidak diketahui') as key, count(*)::int as count from click_events where ${base} group by 1 order by 2 desc limit 8`,
-    sql`select source as key, count(*)::int as count from click_events where ${base} group by 1 order by 2 desc limit 8`,
-    sql`select coalesce(nullif(country, ''), 'tidak diketahui') as key, count(*)::int as count from click_events where ${base} group by 1 order by 2 desc limit 8`,
-    sql`select coalesce(nullif(l.campaign, ''), '(tanpa kampanye)') as key, count(*)::int as count from click_events c join links l on l.id = c.link_id
-        where c.workspace_id = ${u.workspaceId} and c.result = 'redirect' and c.at >= now() - make_interval(days => ${days}) ${linkId ? sql`and c.link_id = ${linkId}` : sql``} group by 1 order by 2 desc limit 8`,
-    linkId ? Promise.resolve([]) : sql`select c.link_id as id, l.title, l.slug, count(*)::int as count from click_events c join links l on l.id = c.link_id
-        where c.workspace_id = ${u.workspaceId} and c.result = 'redirect' and c.at >= now() - make_interval(days => ${days}) group by 1, 2, 3 order by 4 desc limit 10`
+    sql`with ev as materialized (
+          select c.link_id, c.device, c.os, c.browser, c.referrer, c.source, c.country, l.campaign, l.title, l.slug
+          from click_events c join links l on l.id = c.link_id
+          where c.workspace_id = ${u.workspaceId} and c.result = 'redirect' and c.at >= now() - make_interval(days => ${days}) ${linkId ? sql`and c.link_id = ${linkId}` : sql``}),
+        agg as (
+          select 'devices' as dim, coalesce(nullif(device, ''), 'tidak diketahui') as key, null::uuid as id, null::text as title, null::text as slug, count(*)::int as count from ev group by 2
+          union all select 'os', coalesce(nullif(os, ''), 'tidak diketahui'), null, null, null, count(*)::int from ev group by 2
+          union all select 'browsers', coalesce(nullif(browser, ''), 'tidak diketahui'), null, null, null, count(*)::int from ev group by 2
+          union all select 'referrers', coalesce(nullif(referrer, ''), 'langsung / tidak diketahui'), null, null, null, count(*)::int from ev group by 2
+          union all select 'sources', source::text, null, null, null, count(*)::int from ev group by 2
+          union all select 'countries', coalesce(nullif(country, ''), 'tidak diketahui'), null, null, null, count(*)::int from ev group by 2
+          union all select 'campaigns', coalesce(nullif(campaign, ''), '(tanpa kampanye)'), null, null, null, count(*)::int from ev group by 2
+          ${linkId ? sql`` : sql`union all select 'topLinks', null, link_id, title, slug, count(*)::int from ev group by 3, 4, 5`})
+        select * from (select agg.*, row_number() over (partition by dim order by count desc, key) as rn from agg) x
+        where rn <= case when dim = 'topLinks' then 10 else 8 end order by dim, rn`
   ]);
+  const pick = (dim: string) => dims.filter((r: any) => r.dim === dim).map((r: any) => ({ key: r.key, count: r.count }));
   return {
     days, total: tot[0].total, totalQr: tot[0].qr, unique: tot[0].uniq, series: series.map((s) => ({ date: s.date, total: s.total, qr: s.qr })),
-    devices: [...dev], os: [...os], browsers: [...br], referrers: [...ref], sources: [...src], countries: [...ctry], campaigns: [...camp],
-    topLinks: [...top].map((x: any) => ({ id: x.id, title: x.title, slug: x.slug, count: x.count })), analyticsMode: u.settings.analyticsMode
+    devices: pick('devices'), os: pick('os'), browsers: pick('browsers'), referrers: pick('referrers'), sources: pick('sources'), countries: pick('countries'), campaigns: pick('campaigns'),
+    topLinks: dims.filter((r: any) => r.dim === 'topLinks').map((x: any) => ({ id: x.id, title: x.title, slug: x.slug, count: x.count })), analyticsMode: u.settings.analyticsMode
   };
 }
 export async function exportClicks(p: any, u: Ctx) {

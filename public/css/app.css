@@ -18,7 +18,8 @@ h1,h2,h3{line-height:1.25;margin:0 0 .5em}
 h1{font-size:1.45rem}h2{font-size:1.15rem}h3{font-size:1rem}
 p{margin:0 0 .75em}
 code,.mono{font-family:var(--mono);font-size:.86em;word-break:break-all}
-.sr-only{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;border:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+table.sr-only{display:block} /* tabel mengabaikan height:1px; tanpa ini tabel data grafik memanjangkan halaman (ruang kosong di bawah Detail/Analitik) */
 :focus-visible{outline:3px solid var(--primary);outline-offset:2px;border-radius:6px}
 
 /* Layout */

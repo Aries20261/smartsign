@@ -13,7 +13,8 @@ export function pageCsp(): string {
   return ["default-src 'self'", "script-src 'self'", "style-src 'unsafe-inline'", "img-src 'self' data:", "connect-src 'self'",
     "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'", "object-src 'none'"].join('; ');
 }
-export const ASSET_V = APP.VERSION;
+/** Versi aset untuk cache-busting: commit Vercel bila ada (berubah tiap deploy), selain itu versi aplikasi. */
+export const ASSET_V = (process.env.VERCEL_GIT_COMMIT_SHA || '').slice(0, 10) || APP.VERSION;
 
 
 export function appCsp(): string {

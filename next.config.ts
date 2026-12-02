@@ -17,6 +17,9 @@ const nextConfig: NextConfig = {
     return [
       { source: '/:path*', headers: securityHeaders },
       { source: '/vendor/:path*', headers: [{ key: 'Cache-Control', value: 'public, max-age=604800' }] },
+      // JS/CSS selalu dipanggil dengan ?v=<versi deploy>, jadi aman di-cache lama: kunjungan berikutnya tanpa unduh/validasi ulang.
+      { source: '/js/:path*', headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }] },
+      { source: '/css/:path*', headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }] },
       { source: '/api/:path*', headers: [{ key: 'Cache-Control', value: 'no-store' }] }
     ];
   }

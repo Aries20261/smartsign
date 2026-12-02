@@ -12,7 +12,7 @@ export function db(): Sql {
   if (!g.__smartsignSql) {
     if (!ENV.databaseUrl) throw new Error('DATABASE_URL belum diatur');
     g.__smartsignSql = postgres(ENV.databaseUrl, {
-      max: ENV.isProd ? 3 : 10,
+      max: ENV.isProd ? 5 : 10, // cukup untuk kueri paralel dalam satu permintaan
       idle_timeout: 20,
       connect_timeout: 10,
       prepare: false,

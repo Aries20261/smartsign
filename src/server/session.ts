@@ -66,6 +66,12 @@ export async function ensureWorkspace(userId: string, nama: string, q: Q = db())
   });
 }
 
+function membershipsOf(userId: string) {
+  return db()`
+    select m.workspace_id, m.role, w.nama, w.settings, w.plan, w.plan_expires_at, w.esign_override, (select platform_role from profiles o where o.id = w.owner_id) as owner_role from memberships m join workspaces w on w.id = m.workspace_id
+    where m.user_id = ${userId} and m.status = 'aktif' and w.status = 'aktif' order by m.created_at`;
+}
+
 type Claims = { sub: string; email?: string; session_id?: string; aal?: string };
 
 /** Membaca klaim JWT sesi saat ini (diverifikasi oleh Supabase). Null bila tidak login. */
@@ -83,17 +89,21 @@ export async function requireSession(sb: SupabaseClient, info: ReqInfo, opts: { 
   const claims = await currentClaims(sb);
   if (!claims) throw new AppError('UNAUTHORIZED', 'Silakan masuk terlebih dahulu.');
   const userId = claims.sub;
-  if (claims.session_id) {
-    const [act] = await db()`select public.session_active(${userId}::uuid, ${claims.session_id}::uuid) as ok`;
-    if (!act?.ok) throw new AppError('UNAUTHORIZED', 'Sesi Anda telah berakhir atau dicabut. Silakan masuk kembali.');
-  }
+  const sql = db();
+  // Kueri independen dijalankan paralel: satu putaran ke database, bukan empat berurutan.
+  const [act, mfaRows, profRows, mems0] = await Promise.all([
+    claims.session_id ? sql`select public.session_active(${userId}::uuid, ${claims.session_id}::uuid) as ok` : Promise.resolve([{ ok: true }]),
+    sql`select 1 from public.mfa_enabled_users(${[userId]}::uuid[])`,
+    sql`select id, email, nama, platform_role, status, last_workspace_id, must_change_password from profiles where id = ${userId}`,
+    membershipsOf(userId)
+  ]);
+  if (!act[0]?.ok) throw new AppError('UNAUTHORIZED', 'Sesi Anda telah berakhir atau dicabut. Silakan masuk kembali.');
   // AAL dari JWT yang sudah diverifikasi; status MFA dari database (bukan dari cookie yang bisa basi).
   const aal = String(claims.aal || 'aal1');
-  const mfaEnabled = (await db()`select 1 from public.mfa_enabled_users(${[userId]}::uuid[])`).length > 0;
+  const mfaEnabled = mfaRows.length > 0;
   if (mfaEnabled && aal !== 'aal2' && !opts.allowAal1) throw new AppError('MFA_REQUIRED', 'Masukkan kode autentikator untuk melanjutkan.');
 
-  const sql = db();
-  let [p] = await sql`select id, email, nama, platform_role, status, last_workspace_id, must_change_password from profiles where id = ${userId}`;
+  let [p] = profRows;
   if (!p) {
     // profil seharusnya dibuat trigger; buat ulang bila belum ada
     await sql`insert into profiles (id, email, nama) values (${userId}, ${String(claims.email || '').toLowerCase()}, ${String(claims.email || '').split('@')[0]}) on conflict do nothing`;
@@ -104,10 +114,12 @@ export async function requireSession(sb: SupabaseClient, info: ReqInfo, opts: { 
     await sql`update profiles set platform_role = 'superadmin' where id = ${userId}`;
     p.platformRole = 'superadmin';
   }
-  await ensureWorkspace(userId, p.nama);
-  const mems = await sql`
-    select m.workspace_id, m.role, w.nama, w.settings, w.plan, w.plan_expires_at, w.esign_override, (select platform_role from profiles o where o.id = w.owner_id) as owner_role from memberships m join workspaces w on w.id = m.workspace_id
-    where m.user_id = ${userId} and m.status = 'aktif' and w.status = 'aktif' order by m.created_at`;
+  let mems = mems0;
+  if (!mems.length) {
+    // pengguna baru tanpa ruang kerja: buat ruang kerja pribadi lalu baca ulang
+    await ensureWorkspace(userId, p.nama);
+    mems = await membershipsOf(userId);
+  }
   if (!mems.length) throw new AppError('FORBIDDEN', 'Akun Anda belum tergabung di ruang kerja aktif.');
   const cur = mems.find((m) => m.workspaceId === p.lastWorkspaceId) || mems[0];
   const settings = wsSettings(cur.settings);
