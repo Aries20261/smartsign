@@ -32,7 +32,7 @@ export async function reqInfo(): Promise<ReqInfo> {
   const ip = str((h.get('x-forwarded-for') || '').split(',')[0] || h.get('x-real-ip') || '', 64);
   return {
     ip,
-    ipHash: ip ? hmacHex(ENV.appSecret || 'smartsign', 'ip:' + todayWib() + ':' + ip).slice(0, 32) : '',
+    ipHash: ip ? hmacHex(ENV.secret, 'ip:' + todayWib() + ':' + ip).slice(0, 32) : '',
     ua: str(h.get('user-agent'), 300),
     country: str(h.get('x-vercel-ip-country'), 2).toUpperCase(),
     origin: str(h.get('origin'), 200)
@@ -101,8 +101,12 @@ export async function requireSession(sb: SupabaseClient, info: ReqInfo, opts: { 
   }
   if (p.status !== 'aktif') throw new AppError('UNAUTHORIZED', 'Akun dinonaktifkan. Hubungi admin.');
   if (ENV.superadminEmails.includes(p.email) && p.platformRole !== 'superadmin') {
-    await sql`update profiles set platform_role = 'superadmin' where id = ${userId}`;
-    p.platformRole = 'superadmin';
+    // Hanya email yang sudah terverifikasi; jangan bergantung pada setelan "Confirm email" di dashboard Supabase.
+    const [au] = await sql`select email_confirmed_at, lower(email) as email from auth.users where id = ${userId}`;
+    if (au?.emailConfirmedAt && au.email === p.email) {
+      await sql`update profiles set platform_role = 'superadmin' where id = ${userId}`;
+      p.platformRole = 'superadmin';
+    }
   }
   await ensureWorkspace(userId, p.nama);
   const mems = await sql`

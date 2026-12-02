@@ -233,7 +233,8 @@ function qsDetail(c, id) {
         : [h('dt', null, 'Berlaku sampai'), h('dd', { text: dt(r.expiresAt) }), h('dt', null, 'PIN'), h('dd', { text: r.hasPin ? 'Ya' : 'Tidak' })]));
     box.appendChild(info);
     if (r.status === 'pending') {
-      box.appendChild(h('div', { class: 'card' }, h('h2', null, 'Bagikan link'), qsShareBox(r)));
+      box.appendChild(r.link ? h('div', { class: 'card' }, h('h2', null, 'Bagikan link'), qsShareBox(r))
+        : h('div', { class: 'callout info' }, 'Link tanda tangan hanya bisa dilihat oleh admin atau pembuat permintaan.'));
       if (can.edit()) box.appendChild(h('div', { class: 'row', style: 'margin-top:16px;flex-wrap:wrap' },
         h('button', { class: 'btn', onclick: () => qsRenew(r, () => { clear(box); load(false); }) }, 'Buat ulang link'),
         h('button', { class: 'btn danger', onclick: async (e) => {

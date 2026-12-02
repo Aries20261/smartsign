@@ -346,6 +346,10 @@ export async function signVerifyOtp(p: any) {
   const c = await signerByToken(p.token);
   signableOrDone(c);
   if (!c.s.otpHash || isPast(c.s.otpExpiresAt)) throw new AppError('VALIDATION', 'Kode sudah kedaluwarsa. Minta kode baru.', { code: 'Kode kedaluwarsa.' });
+  if (Number(c.s.otpAttempts) >= APP.OTP_MAX_ATTEMPTS) {
+    await db()`update signers set otp_hash = null where id = ${c.s.id}`;
+    throw new AppError('VALIDATION', 'Terlalu banyak percobaan. Minta kode baru.', { code: 'Kode dibatalkan. Minta kode baru.' });
+  }
   const code = str(p.code, 10);
   const ok = /^\d{6}$/.test(code) && safeEqual(sha256Hex(c.s.id + ':' + code), c.s.otpHash);
   if (!ok) {
@@ -358,8 +362,11 @@ export async function signVerifyOtp(p: any) {
     throw new AppError('VALIDATION', 'Kode salah.', { code: 'Kode OTP salah. Sisa percobaan: ' + Math.max(0, APP.OTP_MAX_ATTEMPTS - r.otpAttempts) });
   }
   if (c.s.authMethod === 'otp_code' && !safeEqual(sha256Hex(c.d.id + ':' + str(p.accessCode, 20)), c.s.accessCodeHash || '')) {
-    await db()`update signers set otp_attempts = otp_attempts + 1 where id = ${c.s.id}`;
-    throw new AppError('VALIDATION', 'Kode akses salah.', { accessCode: 'Kode akses dari pengirim salah.' });
+    // OTP yang benar langsung dibatalkan agar satu OTP tidak bisa dipakai menebak kode akses berulang kali.
+    await db()`update signers set otp_hash = null, otp_attempts = otp_attempts + 1 where id = ${c.s.id}`;
+    await sigEvent(c.d.id, c.s.id, 'access_code_failed', maskEmail(c.s.email), {});
+    await securityEvent('kode_akses_penanda_tangan_salah', 'sedang', { workspaceId: c.d.workspaceId }, maskEmail(c.s.email));
+    throw new AppError('VALIDATION', 'Kode akses salah.', { accessCode: 'Kode akses dari pengirim salah. Minta kode OTP baru untuk mencoba lagi.' });
   }
   const ss = randomToken();
   await db()`update signers set otp_hash = null, otp_attempts = 0, session_hash = ${sha256Hex(ss)}, session_expires_at = ${addSecIso(APP.SIGNER_SESSION_SEC)} where id = ${c.s.id}`;

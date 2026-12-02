@@ -74,6 +74,16 @@ export const ENV = {
   get supabasePublicKey() { return env('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY', env('NEXT_PUBLIC_SUPABASE_ANON_KEY')); },
   get supabaseSecretKey() { return env('SUPABASE_SECRET_KEY', env('SUPABASE_SERVICE_ROLE_KEY')); },
   get appSecret() { return env('APP_SECRET'); },
+  /**
+   * Kunci rahasia untuk HMAC/enkripsi. Di produksi wajib diisi (gagal tertutup);
+   * nilai cadangan tetap hanya dipakai saat pengembangan lokal.
+   */
+  get secret() {
+    const v = env('APP_SECRET');
+    if (v) return v;
+    if (process.env.NODE_ENV === 'production') throw new Error('APP_SECRET belum diatur (wajib di produksi, minimal 32 karakter).');
+    return 'smartsign-dev-only';
+  },
   get smtpUrl() { return env('SMTP_URL'); },
   get mailFrom() { return env('MAIL_FROM', 'SmartSign <no-reply@localhost>'); },
   get safeBrowsingKey() { return env('SAFE_BROWSING_KEY'); },

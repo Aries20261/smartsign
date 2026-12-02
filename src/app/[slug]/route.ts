@@ -1,6 +1,7 @@
 import { after } from 'next/server';
 import { RESERVED_SLUGS, effectiveLinkState, linkBySlug, recordClick, invalidateLinkCache } from '@/server/services/links';
 import { reqInfo } from '@/server/session';
+import { parseUa } from '@/server/util';
 import { NO_STORE } from '@/server/web/html';
 
 export const runtime = 'nodejs';
@@ -20,6 +21,8 @@ async function handle(req: Request, ctx: { params: Promise<{ slug: string }> }, 
   const l = await linkBySlug(slug);
   if (!l) return redirect(go);
   if (effectiveLinkState(l) !== 'ok' || l.passwordHash || l.interstitial) return redirect(go);
+  // Link berbatas klik tidak boleh dibuka tanpa dihitung (HEAD atau User-Agent bot/pratinjau).
+  if (l.maxClicks && (head || parseUa(req.headers.get('user-agent')).device === 'bot')) return redirect(go);
   if (head) return redirect(l.destination);
   const info = await reqInfo();
   const meta = { source: q ? 'qr' : 'langsung', ua: info.ua, referrer: req.headers.get('referer') || '', country: info.country, ipHash: info.ipHash };

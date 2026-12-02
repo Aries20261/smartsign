@@ -14,7 +14,8 @@ export const maxDuration = 30;
 export async function POST(req: Request) {
   const want = ENV.mayarWebhookToken;
   const got = new URL(req.url).searchParams.get('token') || '';
-  if (want && !safeEqual(got, want)) return new Response('Unauthorized', { status: 401 });
+  if (!want) return new Response('Webhook belum dikonfigurasi (MAYAR_WEBHOOK_TOKEN kosong).', { status: 503 });
+  if (!safeEqual(got, want)) return new Response('Unauthorized', { status: 401 });
   if (Number(req.headers.get('content-length') || 0) > 100_000) return new Response('Too large', { status: 413 });
   const body = await req.json().catch(() => null);
   if (!body || typeof body !== 'object') return Response.json({ ok: false }, { status: 400 });

@@ -21,7 +21,7 @@ const PIN_MAX_FAIL = 5;
 const LABEL: Record<string, string> = { pending: 'Menunggu tanda tangan', signed: 'Sudah ditandatangani', expired: 'Kedaluwarsa', cancelled: 'Dibatalkan' };
 
 /* ---------- token: disimpan sebagai hash (untuk mencari) + terenkripsi (agar admin bisa menyalin ulang tautan) ---------- */
-const key = () => crypto.createHash('sha256').update('qsign:' + (ENV.appSecret || 'smartsign')).digest();
+const key = () => crypto.createHash('sha256').update('qsign:' + ENV.secret).digest();
 function enc(token: string): string {
   const iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', key(), iv);
@@ -45,7 +45,7 @@ export const qsignVerifyUrl = (code: string) => ENV.appUrl + '/ttd/v/' + encodeU
  * Pemindai biasa hanya melihat teks tak bermakna; hanya pemindai SmartSign (server) yang bisa memvalidasi.
  */
 const QR_PREFIX = 'SSTTD1:';
-export function qsignQrPayload(code: string): string { return QR_PREFIX + code + ':' + hmacHex(ENV.appSecret || 'smartsign', 'qsign-qr:' + code).slice(0, 20).toUpperCase(); }
+export function qsignQrPayload(code: string): string { return QR_PREFIX + code + ':' + hmacHex(ENV.secret, 'qsign-qr:' + code).slice(0, 20).toUpperCase(); }
 export function isQsignPayload(text: string): boolean { return String(text || '').trim().toUpperCase().startsWith(QR_PREFIX); }
 /** Kembalikan kode bila barcode asli; null bila palsu/rusak. */
 export function parseQsignPayload(text: string): string | null {
@@ -53,6 +53,9 @@ export function parseQsignPayload(text: string): string | null {
   if (!m) return null;
   return qsignQrPayload(m[1]) === m[0] ? m[1] : null;
 }
+
+/** Link penandatanganan hanya untuk admin atau pembuat permintaan (bukan Pembaca/Auditor/Editor lain). */
+const canSeeLink = (r: any, u: Ctx) => u.role === 'admin' || (!!r.createdBy && r.createdBy === u.userId);
 
 const effStatus = (r: any) => (r.status === 'pending' && new Date(r.expiresAt).getTime() <= Date.now() ? 'expired' : r.status);
 
@@ -113,7 +116,7 @@ export async function qsignList(p: any, u: Ctx) {
   const [{ n }] = await sql`select count(*)::int as n from sign_requests r where ${cond}`;
   const [c] = await sql`select count(*) filter (where status = 'pending' and expires_at > now())::int as pending,
     count(*) filter (where status = 'signed')::int as signed from sign_requests where workspace_id = ${u.workspaceId}`;
-  return { rows: rows.map((r) => view(r, true)), total: n, page, pageSize, pages: Math.max(1, Math.ceil(n / pageSize)), counts: c, now: new Date().toISOString() };
+  return { rows: rows.map((r) => view(r, canSeeLink(r, u))), total: n, page, pageSize, pages: Math.max(1, Math.ceil(n / pageSize)), counts: c, now: new Date().toISOString() };
 }
 
 async function own(id: unknown, u: Ctx) {
@@ -127,7 +130,7 @@ async function own(id: unknown, u: Ctx) {
 
 export async function qsignGet(p: any, u: Ctx) {
   const r = await own(p.id, u);
-  const out: any = view(r, true);
+  const out: any = view(r, canSeeLink(r, u));
   if (r.status === 'signed' && r.signaturePath) {
     const img = await getFile(r.signaturePath);
     out.signatureImage = 'data:image/png;base64,' + Buffer.from(img).toString('base64');
@@ -166,7 +169,7 @@ export async function qsignRenew(p: any, u: Ctx) {
   if (!n) throw new AppError('CONFLICT', 'Permintaan ini sudah ditandatangani.');
   await rateReset('qsign:pin:' + r.id); // link baru = kesempatan PIN baru
   await audit(u, 'qsign.renew', 'sign_request', r.id, { status: effStatus(r), expiresAt: r.expiresAt }, { status: 'pending', expiresAt: n.expiresAt, hours });
-  return { request: view({ ...n, createdByName: r.createdByName }, true) };
+  return { request: view({ ...n, createdByName: r.createdByName }, canSeeLink(n, u)) };
 }
 
 /* ---------- publik: penanda tangan ---------- */
