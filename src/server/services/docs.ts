@@ -6,7 +6,7 @@ import { rateLimit } from '../ratelimit';
 import { sendMail } from '../mail';
 import { requireReauth, type Ctx, type ReqInfo } from '../session';
 import { getFile, moveFile, putFile, removeFiles, signedUploadUrl, signedUrl } from '../storage';
-import { buildCertificate, buildFinalPdf } from '../pdf';
+import { buildCertificate, buildFinalPdf, inspectPdf } from '../pdf';
 import { addSecIso, fmtIdDate, int, isEmail, isPast, maskEmail, normEmail, paginate, parseUa, randomDigits, randomHex, randomToken, safeEqual, sha256Hex, str, todayWib } from '../util';
 
 const STATUS_LABEL: Record<string, string> = { draft: 'Draf', sent: 'Terkirim', viewed: 'Dilihat', partially_signed: 'Sebagian ditandatangani',
@@ -27,6 +27,15 @@ export function validatePdfBytes(bytes: Uint8Array, field: string) {
   const active = /\/(JavaScript|JS|Launch|EmbeddedFiles?|RichMedia|XFA|SubmitForm|ImportData|GoToR)\b/.exec(text);
   if (active) throw vErr(field, 'PDF memuat konten aktif (' + active[1] + ') yang tidak diizinkan demi keamanan.');
   return { pages: (text.match(/\/Type\s*\/Page(?!s)\b/g) || []).length };
+}
+/** Pemeriksaan lengkap: regex cepat di atas, lalu parser PDF yang juga membaca object stream terkompresi. */
+export async function validatePdfFull(bytes: Uint8Array, field: string) {
+  validatePdfBytes(bytes, field);
+  const r = await inspectPdf(bytes);
+  if (r.ok) return { pages: r.pages };
+  if (r.reason === 'encrypted') throw vErr(field, 'PDF terenkripsi/berpassword tidak didukung. Simpan ulang tanpa password.');
+  if (r.reason === 'unreadable') throw vErr(field, 'PDF rusak atau tidak dapat dibaca. Simpan ulang (Print > Save as PDF) lalu unggah lagi.');
+  throw vErr(field, 'PDF memuat konten aktif (' + ('what' in r ? r.what : 'aktif') + ') yang tidak diizinkan demi keamanan. Simpan ulang sebagai PDF biasa (Print > Save as PDF).');
 }
 
 /* ---------- Rantai bukti (hash dihitung trigger database) ---------- */
@@ -99,7 +108,7 @@ export async function uploadDoc(p: any, u: Ctx) {
   let bytes: Uint8Array;
   try { bytes = await getFile(path); } catch { throw vErr('file', 'Berkas belum terunggah. Ulangi unggah berkas.'); }
   let info;
-  try { info = validatePdfBytes(bytes, 'file'); } catch (e) { await removeFiles([path]); throw e; }
+  try { info = await validatePdfFull(bytes, 'file'); } catch (e) { await removeFiles([path]); throw e; }
   const hash = sha256Hex(bytes);
   if (p.clientHash && String(p.clientHash).toLowerCase() !== hash) { await removeFiles([path]); throw vErr('file', 'Berkas rusak saat diunggah (hash tidak cocok). Coba unggah ulang.'); }
   const code = 'SS-' + randomHex(8).toUpperCase().replace(/(.{4})(?=.)/g, '$1-');
@@ -107,7 +116,7 @@ export async function uploadDoc(p: any, u: Ctx) {
   if (title.length < 2) throw vErr('title', 'Judul minimal 2 karakter.');
   const pageSizes = Array.isArray(p.pageSizes) ? p.pageSizes.slice(0, 2000).map((x: any) => ({ w: Number(x.w) || 595, h: Number(x.h) || 842, r: int(x.r, 0, 0, 270) })) : [];
   const [d] = await db()`insert into documents ${db()({ workspaceId: u.workspaceId, code, title, fileName: name, filePath: path, sizeBytes: bytes.length,
-    pageCount: int(p.pageCount, info.pages || 1, 1, 2000), pageSizes: pageSizes as never, originalHash: hash, ownerId: u.userId, createdBy: u.userId, updatedBy: u.userId,
+    pageCount: Math.min(2000, Math.max(1, info.pages || int(p.pageCount, 1, 1, 2000))), // jumlah halaman dari parser, bukan dari klien pageSizes: pageSizes as never, originalHash: hash, ownerId: u.userId, createdBy: u.userId, updatedBy: u.userId,
     expiresAt: addSecIso((u.settings.signLinkDays || 14) * 86400) } as never)} returning *`;
   const finalPath = docBase(d) + 'original.pdf';
   await moveFile(path, finalPath);
@@ -522,6 +531,7 @@ async function completeDoc(docId: string) {
 /* ---------- Verifikasi dokumen ---------- */
 export const VERIFY_MSG: Record<string, string> = {
   valid: 'Dokumen valid: seluruh penanda tangan telah menandatangani dan rantai bukti utuh.',
+  code_only: 'Kode terdaftar dan dokumen sudah ditandatangani semua pihak dengan rantai bukti utuh. Kode saja TIDAK membuktikan isi berkas yang Anda pegang: pilih berkas PDF-nya untuk dicocokkan dengan sidik jari yang tercatat.',
   valid_original: 'Berkas cocok dengan dokumen ASLI sebelum ditandatangani (bukan berkas final bertanda tangan).',
   chain_broken: 'Rantai bukti tidak utuh. Dokumen perlu pemeriksaan manual oleh admin.',
   in_progress: 'Proses tanda tangan belum selesai.',
@@ -563,7 +573,9 @@ export async function verifyDocByCode(p: any, u: Ctx | null, ipHash = '') {
   await rateLimit('pv:' + (u?.userId || ipHash || 'anon'), 120, 3600, 'Terlalu banyak pemeriksaan. Coba lagi nanti.');
   const d = await docByCode(p.code);
   const v = await verdict(d);
-  const out: any = { result: v.result, reasonCode: v.reasonCode, message: VERIFY_MSG[v.reasonCode], chainOk: v.chain ? v.chain.ok : null, doc: await publicSummary(d) };
+  // Kode/QR bisa disalin ke dokumen palsu: tanpa pencocokan hash berkas, hasil terbaik adalah "perlu pemeriksaan".
+  if (v.result === 'valid') { v.result = 'review'; v.reasonCode = 'code_only'; }
+  const out: any = { fileChecked: false, result: v.result, reasonCode: v.reasonCode, message: VERIFY_MSG[v.reasonCode], chainOk: v.chain ? v.chain.ok : null, doc: await publicSummary(d) };
   out.recordId = await recordVerification(u, 'document', d?.id || null, str(p.code, 40), out.result, out.reasonCode, { code: str(p.code, 40) }, u ? undefined : d?.workspaceId || null);
   return out;
 }

@@ -393,7 +393,7 @@ function scanResultCard(r) {
   const kv = h('dl', { class: 'kv' });
   const add = (k, v) => { if (v) kv.append(h('dt', { text: k }), h('dd', null, v instanceof Node ? v : h('span', { class: 'mono', text: String(v) }))); };
   add('Jenis', { shortlink: 'Shortlink sistem ini', url: 'Tautan eksternal', document: 'Dokumen bertanda tangan', file: 'Berkas PDF', text: 'Teks', sign: 'Tautan penandatanganan', scheme: 'Skema tidak diizinkan', ttd: 'Barcode TTD ' + BOOT.appName }[r.kind] || r.kind);
-  if (r.ttd && r.ttd.signerName) { add('Nama', r.ttd.signerName); add('Jabatan', r.ttd.signerTitle); add('Tujuan', r.ttd.purpose); add('Instansi / pengirim', r.ttd.organization); add('Waktu tanda tangan', dt(r.ttd.signedAt)); add('Kode verifikasi', r.ttd.code); }
+  if (r.ttd && r.ttd.signerName) { add('Nama', r.ttd.signerName); add('Jabatan', r.ttd.signerTitle); add('Tujuan', r.ttd.purpose); add('Ruang kerja pengirim', r.ttd.organization + (r.ttd.requesterEmail ? ' (' + r.ttd.requesterEmail + ')' : '')); add('Verifikasi identitas', r.ttd.identityVerified ? 'OTP ke ' + r.ttd.verifiedEmail : 'Tidak diverifikasi (diisi pengirim)'); add('Waktu tanda tangan', dt(r.ttd.signedAt)); add('Kode verifikasi', r.ttd.code); }
   add('Domain tujuan', det.domain);
   if (det.destination) add('Tujuan', det.destination);
   if (det.text) add('Isi', h('span', { class: 'mono', style: 'white-space:pre-wrap', text: det.text }));
@@ -404,6 +404,7 @@ function scanResultCard(r) {
     if (r.doc.statusLabel) add('Status', r.doc.statusLabel);
     if (r.doc.signers) add('Penanda tangan', h('ul', { style: 'margin:0;padding-left:18px' }, r.doc.signers.map((s) => h('li', null, s.nama + ' (' + s.email + ') — ' + (s.signedAt ? 'ditandatangani ' + dt(s.signedAt) + ' via ' + s.auth : 'belum')))));
     if (r.doc.assurance) add('Jenis tanda tangan', r.doc.assurance);
+    if (r.reasonCode === 'code_only' && r.doc.finalHash) add('SHA-256 PDF final tercatat', r.doc.finalHash);
   }
   box.appendChild(kv);
   if (det.flags && det.flags.length) box.appendChild(h('div', { class: 'callout warn', style: 'margin-top:10px' }, h('b', null, 'Indikasi risiko:'), h('ul', null, det.flags.map((f) => h('li', { text: f })))));

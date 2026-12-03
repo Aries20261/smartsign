@@ -46,8 +46,10 @@ export async function scanCheck(p: any, u: Ctx) {
     try { ttd = await qsignVerify(legacyTtd ? { code: legacyTtd[1] } : { payload: content }); } catch { ttd = null; }
     const out: any = !ttd
       ? { kind: 'ttd', result: 'invalid', reasonCode: 'ttd_forged', message: 'Barcode TTD tidak dikenali, sudah diubah, atau sudah dihapus pemiliknya.', details: {} }
+      : ttd.valid && ttd.identityVerified
+        ? { kind: 'ttd', result: 'valid', reasonCode: 'ttd_valid', message: 'Tanda tangan tercatat di ' + APP.NAME + ' dan identitas penanda tangan terverifikasi lewat OTP ke ' + ttd.verifiedEmail + '.', ttd, details: {} }
       : ttd.valid
-        ? { kind: 'ttd', result: 'valid', reasonCode: 'ttd_valid', message: 'Tanda tangan elektronik asli dan tercatat di ' + APP.NAME + '.', ttd, details: {} }
+        ? { kind: 'ttd', result: 'review', reasonCode: 'ttd_unverified', message: 'Barcode asli dan tercatat di ' + APP.NAME + ', tetapi identitas penanda tangan TIDAK diverifikasi: nama dan jabatan diisi oleh pengirim. Konfirmasi langsung ke pejabat atau instansi terkait.', ttd, details: {} }
         : { kind: 'ttd', result: ttd.status === 'expired' ? 'expired' : 'invalid', reasonCode: 'ttd_' + ttd.status, message: 'Barcode asli, tetapi belum ditandatangani (' + ttd.statusLabel + ').', ttd, details: {} };
     out.source = source;
     out.recordId = await recordVerification(u, 'ttd', null, ttd?.code || 'SSTTD1', out.result, out.reasonCode, { code: ttd?.code || null });

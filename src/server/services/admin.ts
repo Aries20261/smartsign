@@ -70,8 +70,10 @@ export async function inviteMember(p: any, u: Ctx) {
   if (!ALL_ROLES.includes(p.role)) throw vErr('role', 'Peran tidak dikenal.');
   const plan = PLAN_LIMITS[u.plan] || PLAN_LIMITS.free;
   const sql = db();
-  const [c] = await sql`select count(*)::int as n from memberships where workspace_id = ${u.workspaceId} and status = 'aktif'`;
-  if (c.n >= plan.members) throw new AppError('FORBIDDEN', 'Batas anggota paket ' + plan.label + ' (' + plan.members + ') tercapai.');
+  // Undangan aktif ikut dihitung agar batas paket tidak bisa dilewati dengan banyak undangan tertunda.
+  const [c] = await sql`select (select count(*) from memberships where workspace_id = ${u.workspaceId} and status = 'aktif')::int
+      + (select count(*) from invitations where workspace_id = ${u.workspaceId} and status = 'aktif' and expires_at > now() and email <> ${email})::int as n`;
+  if (c.n >= plan.members) throw new AppError('FORBIDDEN', 'Batas anggota paket ' + plan.label + ' (' + plan.members + ', termasuk undangan yang belum diterima) tercapai.');
   const [ex] = await sql`select 1 from memberships m join profiles p on p.id = m.user_id where m.workspace_id = ${u.workspaceId} and p.email = ${email} and m.status = 'aktif'`;
   if (ex) throw new AppError('CONFLICT', 'Pengguna ini sudah menjadi anggota.', { email: 'Sudah menjadi anggota.' });
   await rateLimit('invite:' + u.workspaceId, 30, 86400, 'Batas undangan harian tercapai.');

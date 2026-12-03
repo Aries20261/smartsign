@@ -115,8 +115,9 @@ export async function requireSession(sb: SupabaseClient, info: ReqInfo, opts: { 
   if (!mems.length) throw new AppError('FORBIDDEN', 'Akun Anda belum tergabung di ruang kerja aktif.');
   const cur = mems.find((m) => m.workspaceId === p.lastWorkspaceId) || mems[0];
   const settings = wsSettings(cur.settings);
-  // Superadmin (atau anggota ruang kerja milik superadmin) tidak terkunci paywall: semua layanan terbuka untuk pengujian.
-  const unlocked = p.platformRole === 'superadmin' || cur.ownerRole === 'superadmin';
+  // Superadmin tidak terkunci paywall untuk pengujian. Anggota ruang kerja milik superadmin hanya ikut terbuka bila
+  // ALLOW_SUPERADMIN_WS_UNLOCK=1 (mis. di lingkungan staging); di produksi gunakan paket atau override e-sign per ruang kerja.
+  const unlocked = p.platformRole === 'superadmin' || (ENV.allowSuperadminWsUnlock && cur.ownerRole === 'superadmin');
   const plan = unlocked ? 'lifetime' : effectivePlan(cur.plan, cur.planExpiresAt);
   return {
     ...info,

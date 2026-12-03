@@ -6,6 +6,7 @@ export const APP = {
   TZ: 'Asia/Jakarta',
   REAUTH_WINDOW_SEC: 300,
   LOGIN_MAX_FAIL: 5,
+  LOGIN_MAX_FAIL_EMAIL: 30,
   LOGIN_LOCK_SEC: 900,
   PASSWORD_MIN: 10,
   MAX_PDF_BYTES: 10 * 1024 * 1024,
@@ -93,6 +94,7 @@ export const ENV = {
   get mayarApiBase() { return env('MAYAR_API_BASE', 'https://api.mayar.id/hl/v1').replace(/\/+$/, ''); },
   get mayarWebhookToken() { return env('MAYAR_WEBHOOK_TOKEN'); },
   get superadminEmails() { return env('SUPERADMIN_EMAILS').toLowerCase().split(/[\s,]+/).filter(Boolean); },
+  get allowSuperadminWsUnlock() { return env('ALLOW_SUPERADMIN_WS_UNLOCK') === '1'; },
   get isProd() { return process.env.NODE_ENV === 'production'; }
 };
 

@@ -1,4 +1,4 @@
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type PDFImage } from 'pdf-lib';
+import { EncryptedPDFError, PDFArray, PDFDict, PDFDocument, PDFName, PDFRef, PDFStream, StandardFonts, rgb, type PDFFont, type PDFPage, type PDFImage } from 'pdf-lib';
 import qrcode from 'qrcode-generator';
 import { APP } from './config';
 import { fmtIdDate } from './util';
@@ -192,4 +192,49 @@ export async function buildVerificationReport(r: { id: string; checkedAt: string
   doc.setTitle('Laporan verifikasi ' + r.id);
   doc.setProducer(APP.NAME);
   return doc.save();
+}
+
+/* ---------- Pemeriksaan konten aktif PDF (berbasis parser, bukan regex) ---------- */
+// Kunci kamus yang menandakan skrip, berkas sisipan, atau konten multimedia/formulir aktif.
+const ACTIVE_KEYS = new Set(['JS', 'JavaScript', 'EmbeddedFile', 'EmbeddedFiles', 'RichMediaContent', 'RichMediaSettings', 'XFA']);
+// Nilai /S (jenis aksi) atau /Type yang berbahaya.
+const ACTIVE_ACTIONS = new Set(['JavaScript', 'Launch', 'SubmitForm', 'ImportData', 'GoToR', 'GoToE', 'RichMediaExecute', 'Rendition', 'EmbeddedFile']);
+
+function findActive(obj: unknown, depth = 0): string | null {
+  if (depth > 40 || obj == null) return null;
+  if (obj instanceof PDFStream) return findActive(obj.dict, depth + 1);
+  if (obj instanceof PDFArray) {
+    for (let i = 0; i < obj.size(); i++) { const hit = findActive(obj.get(i), depth + 1); if (hit) return hit; }
+    return null;
+  }
+  if (obj instanceof PDFDict) {
+    for (const [k, v] of obj.entries()) {
+      const key = k.decodeText();
+      if (ACTIVE_KEYS.has(key)) return key;
+      if ((key === 'S' || key === 'Type' || key === 'Subtype') && v instanceof PDFName && ACTIVE_ACTIONS.has(v.decodeText())) return v.decodeText();
+      if (!(v instanceof PDFRef)) { const hit = findActive(v, depth + 1); if (hit) return hit; }
+    }
+  }
+  return null;
+}
+
+export type PdfInspection = { ok: true; pages: number } | { ok: false; reason: 'encrypted' | 'unreadable' } | { ok: false; reason: 'active'; what: string };
+/**
+ * Mem-parse PDF sepenuhnya (termasuk object stream terkompresi) lalu memeriksa setiap objek
+ * untuk aksi JavaScript/Launch, berkas sisipan, XFA, dsb. yang tidak terlihat oleh pencarian teks mentah.
+ */
+export async function inspectPdf(bytes: Uint8Array): Promise<PdfInspection> {
+  let doc: PDFDocument;
+  try { doc = await PDFDocument.load(bytes, { updateMetadata: false }); }
+  catch (e) { return { ok: false, reason: e instanceof EncryptedPDFError ? 'encrypted' : 'unreadable' }; }
+  for (const [, obj] of doc.context.enumerateIndirectObjects()) {
+    const hit = findActive(obj);
+    if (hit) return { ok: false, reason: 'active', what: hit };
+  }
+  const hit = findActive(doc.context.trailerInfo.Root ? doc.catalog : null);
+  if (hit) return { ok: false, reason: 'active', what: hit };
+  let pages = 0;
+  try { pages = doc.getPageCount(); } catch { return { ok: false, reason: 'unreadable' }; }
+  if (pages < 1) return { ok: false, reason: 'unreadable' };
+  return { ok: true, pages };
 }

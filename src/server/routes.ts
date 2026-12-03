@@ -48,6 +48,7 @@ export const ROUTES: Record<string, Route> = {
   'sign.cert': { roles: null, fn: (p) => D.signDownloadCert(p) },
   // TTD Realtime: penanda tangan lewat tautan berbatas waktu (tanpa akun)
   'qsign.open': { roles: null, fn: (p) => Q.qsignOpen(p), limit: 60 },
+  'qsign.sendOtp': { roles: null, fn: (p) => Q.qsignSendOtp(p), limit: 20 },
   'qsign.submit': { roles: null, fn: (p, _u, i) => Q.qsignSubmit(p, i), limit: 20 },
   'qsign.verify': { roles: null, fn: (p) => Q.qsignVerify(p), limit: 60 },
   // Akun sendiri

@@ -33,6 +33,10 @@ export async function GET() {
       try { await db()`select 1 from sign_requests limit 1`; }
       catch { checks.migrasi = 'GAGAL: Jalankan supabase/migrations/20261126000000_quick_sign.sql di SQL Editor.'; }
     }
+    if (checks.migrasi === 'OK') {
+      try { await db()`select signer_email, verified_email from sign_requests limit 1`; }
+      catch { checks.migrasi = 'GAGAL: Jalankan supabase/migrations/20261203000000_qsign_verify.sql di SQL Editor.'; }
+    }
   } catch (e: any) { checks.database = 'GAGAL: ' + hint(String(e?.message || e)); }
   try {
     const r = await fetch(ENV.supabaseUrl + '/auth/v1/settings', { headers: { apikey: ENV.supabasePublicKey } });
