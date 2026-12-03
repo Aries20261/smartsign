@@ -163,6 +163,8 @@ function qsCreate(onDone) {
     field('signerName', 'Nama pejabat / penanda tangan', { required: true, maxlength: 120, autocomplete: 'off', placeholder: 'mis. Dr. Siti Rahmawati, M.Pd.' }),
     field('signerTitle', 'Jabatan', { required: true, maxlength: 160, autocomplete: 'off', placeholder: 'mis. Kepala Bagian Umum' }),
     field('purpose', 'Tujuan tanda tangan', { type: 'textarea', required: true, maxlength: 500, rows: 3, placeholder: 'mis. Pengesahan Berita Acara Serah Terima BMN No. 12/2026' }),
+    field('signerEmail', 'Email pejabat (sangat disarankan)', { type: 'email', maxlength: 160, autocomplete: 'off', placeholder: 'mis. siti.rahmawati@instansi.go.id' },
+      'Penanda tangan wajib memasukkan kode yang dikirim ke email ini. Tanpa email, hasil verifikasi barcode akan ditandai "identitas tidak diverifikasi".'),
     h('div', { class: 'form-grid' },
       field('hours', 'Link berlaku selama', { type: 'select', options: QS_HOURS, value: '8' }, 'Dihitung sejak link dibuat.'),
       field('pin', 'PIN (opsional)', { inputmode: 'numeric', maxlength: 8, autocomplete: 'off', placeholder: '4–8 angka' }, 'Kirim PIN lewat jalur berbeda dari link.')));
@@ -230,10 +232,12 @@ function qsDetail(c, id) {
       h('dt', null, 'Dibuat'), h('dd', { text: dt(r.createdAt) + (r.createdBy ? ' oleh ' + r.createdBy : '') }),
       r.status === 'signed' ? [h('dt', null, 'Ditandatangani'), h('dd', { text: dt(r.signedAt) }), h('dt', null, 'Perangkat'), h('dd', { text: r.signerDevice || '–' }),
         h('dt', null, 'Kode verifikasi'), h('dd', null, h('code', { text: r.code })), h('dt', null, 'Sidik jari (SHA-256)'), h('dd', null, h('code', { class: 'small', style: 'word-break:break-all', text: r.recordHash }))]
-        : [h('dt', null, 'Berlaku sampai'), h('dd', { text: dt(r.expiresAt) }), h('dt', null, 'PIN'), h('dd', { text: r.hasPin ? 'Ya' : 'Tidak' })]));
+        : [h('dt', null, 'Berlaku sampai'), h('dd', { text: dt(r.expiresAt) }), h('dt', null, 'PIN'), h('dd', { text: r.hasPin ? 'Ya' : 'Tidak' })],
+      h('dt', null, 'Verifikasi identitas'), h('dd', { text: r.identityVerified ? 'Terverifikasi lewat OTP ke ' + r.signerEmail : r.signerEmail ? 'Wajib OTP ke ' + r.signerEmail : 'Tidak ada (nama dan jabatan hanya diisi pengirim)' })));
     box.appendChild(info);
     if (r.status === 'pending') {
-      box.appendChild(h('div', { class: 'card' }, h('h2', null, 'Bagikan link'), qsShareBox(r)));
+      box.appendChild(r.link ? h('div', { class: 'card' }, h('h2', null, 'Bagikan link'), qsShareBox(r))
+        : h('div', { class: 'callout info' }, 'Link tanda tangan hanya bisa dilihat oleh admin atau pembuat permintaan.'));
       if (can.edit()) box.appendChild(h('div', { class: 'row', style: 'margin-top:16px;flex-wrap:wrap' },
         h('button', { class: 'btn', onclick: () => qsRenew(r, () => { clear(box); load(false); }) }, 'Buat ulang link'),
         h('button', { class: 'btn danger', onclick: async (e) => {
@@ -319,7 +323,14 @@ PublicPages.qsign = (root) => {
       }
     };
     const form = h('form', { novalidate: true, class: 'stack', style: 'margin-top:16px' },
-      info.needPin ? field('pin', 'PIN dari pengirim', { inputmode: 'numeric', maxlength: 8, autocomplete: 'one-time-code', required: true }) : null,
+      info.needPin ? field('pin', 'PIN dari pengirim', { inputmode: 'numeric', maxlength: 8, autocomplete: 'off', required: true }) : null,
+      info.needEmailOtp ? h('div', { class: 'field' }, h('label', { for: 'f-otp' }, 'Kode verifikasi dari email ' + info.otpTo),
+        h('div', { class: 'row', style: 'flex-wrap:nowrap' }, h('input', { id: 'f-otp', name: 'otp', inputmode: 'numeric', maxlength: 6, autocomplete: 'one-time-code', required: true, style: 'flex:1;min-width:0' }),
+          h('button', { class: 'btn', type: 'button', onclick: (e) => withBusy(e.currentTarget, async () => {
+            try { const s = await rawApi('qsign.sendOtp', { token: BOOT.token }); toast('Kode dikirim ke ' + s.sentTo + '. Berlaku 10 menit.', 'ok'); }
+            catch (er) { toastErr(er); }
+          }) }, 'Kirim kode')),
+        h('div', { class: 'hint' }, 'Pengirim menetapkan email ini untuk memastikan Anda adalah ' + info.signerName + '.'), h('div', { class: 'err', id: 'e-otp', 'aria-live': 'polite' })) : null,
       h('div', { class: 'field' }, h('label', null, 'Tanda tangan'), tabs, pane, h('div', { class: 'err', id: 'e-signature', 'aria-live': 'polite' })),
       checkField('consent', info.consentText, false));
     const btn = h('button', { class: 'btn primary', type: 'submit', style: 'width:100%' }, 'Kirim tanda tangan');
@@ -333,7 +344,7 @@ PublicPages.qsign = (root) => {
         const png = mode === 'draw' ? (pad && !pad.isEmpty() ? pad.toPng() : null) : typed;
         if (!png) return showErrors(form, { fields: { signature: 'Tanda tangan masih kosong.' } });
         if (!f.consent) return showErrors(form, { fields: { consent: 'Centang pernyataan untuk melanjutkan.' } });
-        try { done(await rawApi('qsign.submit', { token: BOOT.token, pin: f.pin || '', consent: true, signatureImage: png, signatureType: mode })); }
+        try { done(await rawApi('qsign.submit', { token: BOOT.token, pin: f.pin || '', otp: f.otp || '', consent: true, signatureImage: png, signatureType: mode })); }
         catch (er) { showErrors(form, er); }
       });
     });
@@ -359,10 +370,14 @@ PublicPages.qverify = (root) => {
     h('button', { class: 'btn', type: 'button', onclick: () => fileIn.click() }, icon('upload', 16), 'Unggah foto barcode'), fileIn);
   const show = (r) => {
     if (!r.valid) return result.appendChild(h('div', { class: 'callout bad' }, h('b', null, 'Belum sah. '), 'Kode ' + r.code + ' terdaftar tetapi statusnya: ' + r.statusLabel + '.'));
-    result.append(h('div', { class: 'callout ok' }, icon('check', 18), h('b', null, ' Tanda tangan elektronik asli dan tercatat'), ' di ' + BOOT.appName + '.'),
+    result.append(r.identityVerified
+      ? h('div', { class: 'callout ok' }, icon('check', 18), h('b', null, ' Tanda tangan tercatat di ' + BOOT.appName + ' dan identitas terverifikasi'), ' lewat kode OTP ke ' + r.verifiedEmail + '.')
+      : h('div', { class: 'callout warn' }, icon('alert', 18), h('b', null, ' Barcode asli, tetapi identitas penanda tangan TIDAK diverifikasi. '),
+        'Nama dan jabatan di bawah diisi oleh pengirim, bukan dibuktikan oleh penanda tangan. Untuk dokumen penting, konfirmasi langsung ke pejabat atau instansi terkait.'),
       h('dl', { class: 'kv', style: 'margin-top:12px' },
         h('dt', null, 'Nama'), h('dd', null, h('b', { text: r.signerName })), h('dt', null, 'Jabatan'), h('dd', { text: r.signerTitle }),
-        h('dt', null, 'Tujuan'), h('dd', { text: r.purpose }), h('dt', null, 'Instansi / pengirim'), h('dd', { text: r.organization }),
+        h('dt', null, 'Tujuan'), h('dd', { text: r.purpose }), h('dt', null, 'Ruang kerja pengirim'), h('dd', { text: r.organization + (r.requesterEmail ? ' (' + r.requesterEmail + ')' : '') }),
+        h('dt', null, 'Verifikasi identitas'), h('dd', { text: r.identityVerified ? 'OTP ke ' + r.verifiedEmail : 'Tidak diverifikasi' }),
         h('dt', null, 'Waktu tanda tangan'), h('dd', { text: dt(r.signedAt) }), h('dt', null, 'Kode verifikasi'), h('dd', null, h('code', { text: r.code })),
         h('dt', null, 'Sidik jari (SHA-256)'), h('dd', null, h('code', { class: 'small', style: 'word-break:break-all', text: r.recordHash }))),
       h('p', { class: 'small muted', style: 'margin-top:12px' }, 'Tanda tangan elektronik tidak tersertifikasi (bukan PSrE), dibuat lewat link sekali pakai yang berbatas waktu. Pastikan nama dan tujuan di atas sesuai dengan dokumen yang Anda pegang.'));

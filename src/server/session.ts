@@ -32,7 +32,7 @@ export async function reqInfo(): Promise<ReqInfo> {
   const ip = str((h.get('x-forwarded-for') || '').split(',')[0] || h.get('x-real-ip') || '', 64);
   return {
     ip,
-    ipHash: ip ? hmacHex(ENV.appSecret || 'smartsign', 'ip:' + todayWib() + ':' + ip).slice(0, 32) : '',
+    ipHash: ip ? hmacHex(ENV.secret, 'ip:' + todayWib() + ':' + ip).slice(0, 32) : '',
     ua: str(h.get('user-agent'), 300),
     country: str(h.get('x-vercel-ip-country'), 2).toUpperCase(),
     origin: str(h.get('origin'), 200)
@@ -101,8 +101,12 @@ export async function requireSession(sb: SupabaseClient, info: ReqInfo, opts: { 
   }
   if (p.status !== 'aktif') throw new AppError('UNAUTHORIZED', 'Akun dinonaktifkan. Hubungi admin.');
   if (ENV.superadminEmails.includes(p.email) && p.platformRole !== 'superadmin') {
-    await sql`update profiles set platform_role = 'superadmin' where id = ${userId}`;
-    p.platformRole = 'superadmin';
+    // Hanya email yang sudah terverifikasi; jangan bergantung pada setelan "Confirm email" di dashboard Supabase.
+    const [au] = await sql`select email_confirmed_at, lower(email) as email from auth.users where id = ${userId}`;
+    if (au?.emailConfirmedAt && au.email === p.email) {
+      await sql`update profiles set platform_role = 'superadmin' where id = ${userId}`;
+      p.platformRole = 'superadmin';
+    }
   }
   await ensureWorkspace(userId, p.nama);
   const mems = await sql`
@@ -111,8 +115,9 @@ export async function requireSession(sb: SupabaseClient, info: ReqInfo, opts: { 
   if (!mems.length) throw new AppError('FORBIDDEN', 'Akun Anda belum tergabung di ruang kerja aktif.');
   const cur = mems.find((m) => m.workspaceId === p.lastWorkspaceId) || mems[0];
   const settings = wsSettings(cur.settings);
-  // Superadmin (atau anggota ruang kerja milik superadmin) tidak terkunci paywall: semua layanan terbuka untuk pengujian.
-  const unlocked = p.platformRole === 'superadmin' || cur.ownerRole === 'superadmin';
+  // Superadmin tidak terkunci paywall untuk pengujian. Anggota ruang kerja milik superadmin hanya ikut terbuka bila
+  // ALLOW_SUPERADMIN_WS_UNLOCK=1 (mis. di lingkungan staging); di produksi gunakan paket atau override e-sign per ruang kerja.
+  const unlocked = p.platformRole === 'superadmin' || (ENV.allowSuperadminWsUnlock && cur.ownerRole === 'superadmin');
   const plan = unlocked ? 'lifetime' : effectivePlan(cur.plan, cur.planExpiresAt);
   return {
     ...info,

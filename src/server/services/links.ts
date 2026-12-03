@@ -387,7 +387,8 @@ export type ClickMeta = { source: string; ua: string; referrer: string; country:
  */
 export async function recordClick(l: PublicLink, m: ClickMeta): Promise<boolean> {
   const info = parseUa(m.ua);
-  if (info.device === 'bot') return true; // pratinjau tautan / crawler tidak dihitung
+  // Pratinjau tautan / crawler tidak dicatat di analitik, tetapi tidak boleh melewati batas klik.
+  if (info.device === 'bot') return !l.maxClicks;
   const sql = db();
   if (l.maxClicks) {
     const [r] = await sql`update links set click_count = click_count + 1 where id = ${l.id} and (max_clicks is null or click_count < max_clicks) returning click_count`;

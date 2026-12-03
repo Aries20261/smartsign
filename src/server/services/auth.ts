@@ -1,11 +1,11 @@
-import { db } from '../db';
-import { APP, ENV, ROLES } from '../config';
+import { db, type Q } from '../db';
+import { APP, ENV, PLAN_LIMITS, ROLES } from '../config';
 import { AppError, vErr } from '../errors';
 import { authClient, adminClient, statelessClient } from '../supabase';
 import { audit, securityEvent } from '../audit';
 import { rateBump, rateCount, rateLimit, rateReset } from '../ratelimit';
 import { sendMail } from '../mail';
-import { currentClaims, ensureWorkspace, me, platformSettings, reqInfo, requireReauth, requireSession, type Ctx, type ReqInfo } from '../session';
+import { currentClaims, effectivePlan, ensureWorkspace, me, platformSettings, reqInfo, requireReauth, requireSession, type Ctx, type ReqInfo } from '../session';
 import { isEmail, isPast, maskEmail, normEmail, parseUa, randomSlug, sha256Hex, str } from '../util';
 
 const COMMON = ['password', 'password123', '1234567890', 'qwertyuiop', 'iloveyou', 'admin12345', 'bismillah', 'indonesia', 'sayang', 'rahasia', '12345678910', 'qwerty123'];
@@ -28,10 +28,13 @@ function authErrorMessage(msg: string): string {
 }
 
 async function loginFail(email: string, info: ReqInfo) {
-  const n = await rateBump('lf:' + email, APP.LOGIN_LOCK_SEC);
+  // Kunci per email+IP (penyerang tidak bisa mengunci korban dari jaringan lain),
+  // ditambah batas per email yang lebih longgar untuk serangan terdistribusi.
+  const n = await rateBump('lf:' + email + ':' + info.ipHash, APP.LOGIN_LOCK_SEC);
+  const ne = await rateBump('lf:' + email, APP.LOGIN_LOCK_SEC);
   await rateBump('lf:ip:' + info.ipHash, APP.LOGIN_LOCK_SEC);
   await rateBump('lf:all', 300);
-  if (n === APP.LOGIN_MAX_FAIL) await securityEvent('akun_dikunci_sementara', 'sedang', null, maskEmail(email), { percobaan: n });
+  if (n === APP.LOGIN_MAX_FAIL || ne === APP.LOGIN_MAX_FAIL_EMAIL) await securityEvent('akun_dikunci_sementara', 'sedang', null, maskEmail(email), { percobaan: n, percobaanSemuaJaringan: ne, ip: info.ipHash });
   else await securityEvent('login_gagal', 'rendah', null, maskEmail(email), { ip: info.ipHash });
   throw new AppError('VALIDATION', 'Email atau password salah.', { password: 'Email atau password salah.' });
 }
@@ -42,7 +45,8 @@ export async function login(p: any) {
   const email = normEmail(p.email);
   const pw = String(p.password || '');
   if (!email || !pw) throw new AppError('VALIDATION', 'Email dan password wajib diisi.', { ...(email ? {} : { email: 'Wajib diisi.' }), ...(pw ? {} : { password: 'Wajib diisi.' }) });
-  if ((await rateCount('lf:' + email, APP.LOGIN_LOCK_SEC)) >= APP.LOGIN_MAX_FAIL) throw new AppError('BUSY', 'Terlalu banyak percobaan masuk. Coba lagi dalam 15 menit atau atur ulang password.');
+  if ((await rateCount('lf:' + email + ':' + info.ipHash, APP.LOGIN_LOCK_SEC)) >= APP.LOGIN_MAX_FAIL
+    || (await rateCount('lf:' + email, APP.LOGIN_LOCK_SEC)) >= APP.LOGIN_MAX_FAIL_EMAIL) throw new AppError('BUSY', 'Terlalu banyak percobaan masuk. Coba lagi dalam 15 menit atau atur ulang password.');
   if ((await rateCount('lf:ip:' + info.ipHash, APP.LOGIN_LOCK_SEC)) >= 30) throw new AppError('BUSY', 'Terlalu banyak percobaan dari jaringan ini. Coba lagi nanti.');
   if ((await rateCount('lf:all', 300)) > 500) throw new AppError('BUSY', 'Layanan masuk dibatasi sementara karena aktivitas tidak wajar. Coba lagi nanti.');
   const sb = await authClient();
@@ -56,7 +60,7 @@ export async function login(p: any) {
     await sb.auth.signOut({ scope: 'local' });
     throw new AppError('FORBIDDEN', 'Akun dinonaktifkan. Hubungi admin ruang kerja Anda.');
   }
-  await rateReset('lf:' + email);
+  await rateReset('lf:' + email + ':' + info.ipHash);
   await db()`update profiles set last_login_at = now() where id = ${data.user.id}`;
   await ensureWorkspace(data.user.id, prof?.nama || email.split('@')[0]);
   const verified = (data.user.factors || []).filter((f) => f.status === 'verified');
@@ -221,6 +225,7 @@ export async function resetPassword(p: any) {
   await db()`select revoke_user_sessions(${claims.sub}, null, null)`;
   await sb.auth.signOut({ scope: 'local' }).catch(() => {});
   await rateReset('lf:' + email);
+  await rateReset('lf:' + email + ':' + info.ipHash);
   await audit({ userId: claims.sub, email, ipHash: info.ipHash }, 'auth.resetPassword', 'User', claims.sub, null, { semuaSesiDicabut: true }, 'publik');
   await securityEvent('password_direset', 'info', { userId: claims.sub }, maskEmail(email));
   return { message: 'Password berhasil diatur ulang. Silakan masuk dengan password baru.' };
@@ -326,8 +331,18 @@ export async function invitePeek(p: any) {
   const [ex] = await db()`select 1 from profiles where email = ${inv.email}`;
   return { email: maskEmail(inv.email), workspace: inv.wsNama, role: ROLES[inv.role] || inv.role, accountExists: !!ex };
 }
+/** Batas anggota paket dicek ulang saat undangan diterima (undangan lama bisa melebihi batas). */
+async function assertSeat(inv: any, userId: string | null, q: Q = db()) {
+  const [w] = await q`select w.plan, w.plan_expires_at, (select platform_role from profiles o where o.id = w.owner_id) as owner_role
+    from workspaces w where w.id = ${inv.workspaceId} for update of w`;
+  // sama dengan requireSession: ruang kerja milik superadmin memakai batas Lifetime
+  const plan = w?.ownerRole === 'superadmin' ? PLAN_LIMITS.lifetime : PLAN_LIMITS[effectivePlan(w?.plan, w?.planExpiresAt)] || PLAN_LIMITS.free;
+  const [c] = await q`select count(*)::int as n from memberships where workspace_id = ${inv.workspaceId} and status = 'aktif' and user_id is distinct from ${userId}`;
+  if (c.n >= plan.members) throw new AppError('FORBIDDEN', 'Ruang kerja ini sudah mencapai batas anggota paketnya. Minta admin menambah kapasitas atau menonaktifkan anggota lain.');
+}
 async function acceptInto(inv: any, userId: string) {
   await db().begin(async (t) => {
+    await assertSeat(inv, userId, t);
     await t`insert into memberships (workspace_id, user_id, role, created_by) values (${inv.workspaceId}, ${userId}, ${inv.role}, ${inv.createdBy})
       on conflict (workspace_id, user_id) do update set status = 'aktif', role = excluded.role`;
     await t`update invitations set status = 'dipakai', used_at = now() where id = ${inv.id}`;
@@ -342,6 +357,7 @@ export async function inviteAcceptNew(p: any) {
   validatePassword(p.password, inv.email);
   const [ex] = await db()`select 1 from profiles where email = ${inv.email}`;
   if (ex) throw new AppError('CONFLICT', 'Email ini sudah memiliki akun. Silakan masuk lalu terima undangan.');
+  await db().begin((t) => assertSeat(inv, null, t)); // cek sebelum akun dibuat
   // undangan lewat email membuktikan kepemilikan alamat, sehingga email langsung terverifikasi
   const { data, error } = await adminClient().auth.admin.createUser({ email: inv.email, password: String(p.password), email_confirm: true, user_metadata: { nama } });
   if (error || !data.user) throw vErr('password', authErrorMessage(error?.message || ''));

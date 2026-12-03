@@ -6,6 +6,7 @@ export const APP = {
   TZ: 'Asia/Jakarta',
   REAUTH_WINDOW_SEC: 300,
   LOGIN_MAX_FAIL: 5,
+  LOGIN_MAX_FAIL_EMAIL: 30,
   LOGIN_LOCK_SEC: 900,
   PASSWORD_MIN: 10,
   MAX_PDF_BYTES: 10 * 1024 * 1024,
@@ -66,6 +67,10 @@ function env(name: string, fallback = ''): string {
   return v == null || v === '' ? fallback : v;
 }
 
+/** Kunci bawaan versi lama. Hanya dipakai selama APP_SECRET belum diisi. */
+const LEGACY_SECRET = 'smartsign';
+let warnedSecret = false;
+
 export const ENV = {
   get appUrl() { return env('APP_URL', 'http://localhost:3000').replace(/\/+$/, ''); },
   get shortDomain() { return env('SHORT_DOMAIN').replace(/\/+$/, ''); },
@@ -74,6 +79,30 @@ export const ENV = {
   get supabasePublicKey() { return env('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY', env('NEXT_PUBLIC_SUPABASE_ANON_KEY')); },
   get supabaseSecretKey() { return env('SUPABASE_SECRET_KEY', env('SUPABASE_SERVICE_ROLE_KEY')); },
   get appSecret() { return env('APP_SECRET'); },
+  /**
+   * Kunci rahasia untuk HMAC/enkripsi. Bila APP_SECRET belum diisi, aplikasi tetap berjalan
+   * memakai kunci lama ('smartsign') agar barcode TTD dan data terenkripsi yang sudah ada tetap
+   * terbaca, tetapi /api/health menandainya sebagai peringatan dan log server mencatatnya.
+   * Isi APP_SECRET (min 32 karakter) secepatnya; lihat docs/env-setup.md soal migrasi kunci.
+   */
+  get secret() {
+    const v = env('APP_SECRET');
+    if (v) return v;
+    if (process.env.NODE_ENV === 'production' && !warnedSecret) {
+      warnedSecret = true;
+      console.error(JSON.stringify({ at: 'config', level: 'warn', msg: 'APP_SECRET belum diatur; memakai kunci lama yang tidak aman.' }));
+    }
+    return LEGACY_SECRET;
+  },
+  get secretIsLegacy() { return !env('APP_SECRET'); },
+  /**
+   * Kunci lama yang masih diterima untuk MEMBACA (dekripsi & validasi barcode) setelah APP_SECRET diganti.
+   * Pisahkan dengan koma. Untuk instalasi yang sebelumnya tanpa APP_SECRET, isi 'smartsign' sementara.
+   */
+  get previousSecrets() {
+    const cur = env('APP_SECRET') || LEGACY_SECRET;
+    return env('APP_SECRET_PREVIOUS').split(',').map((x) => x.trim()).filter((x) => x && x !== cur);
+  },
   get smtpUrl() { return env('SMTP_URL'); },
   get mailFrom() { return env('MAIL_FROM', 'SmartSign <no-reply@localhost>'); },
   get safeBrowsingKey() { return env('SAFE_BROWSING_KEY'); },
@@ -83,6 +112,7 @@ export const ENV = {
   get mayarApiBase() { return env('MAYAR_API_BASE', 'https://api.mayar.id/hl/v1').replace(/\/+$/, ''); },
   get mayarWebhookToken() { return env('MAYAR_WEBHOOK_TOKEN'); },
   get superadminEmails() { return env('SUPERADMIN_EMAILS').toLowerCase().split(/[\s,]+/).filter(Boolean); },
+  get allowSuperadminWsUnlock() { return env('ALLOW_SUPERADMIN_WS_UNLOCK') === '1'; },
   get isProd() { return process.env.NODE_ENV === 'production'; }
 };
 
