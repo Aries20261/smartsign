@@ -606,7 +606,8 @@ Pages.brand = (c) => {
       h('div', { class: 'row', style: 'gap:16px;align-items:center;margin-bottom:12px' }, brandPrev,
         h('div', { class: 'brand', style: 'padding:0' }, h('span', { class: 'brand-logo' + (d.brandLogo ? ' custom' : '') }, d.brandLogo ? h('img', { src: d.brandLogo, alt: '' }) : icon('shield', 20)), h('span', { text: d.brandName || BOOT.appName }))),
       h('div', { class: 'field' }, h('label', { for: 'brand-file' }, 'Berkas logo'), brandIn, h('div', { class: 'hint' }, 'PNG, JPG, atau WEBP, maks. 5 MB. Disarankan persegi dengan latar transparan. Logo diperkecil ke 256 px dan dibersihkan di perangkat Anda sebelum diunggah.')),
-      h('div', { class: 'row', style: 'margin-top:8px' }, brandUp, brandRm), h('hr'), nameForm);
+      h('div', { class: 'row', style: 'margin-top:8px' }, brandUp, brandRm), h('hr'), nameForm,
+      can.superadmin() ? h('p', { class: 'small muted', style: 'margin-top:10px' }, 'Sebagai superadmin, logo dan nama brand ini juga tampil di halaman publik (beranda, masuk/daftar, harga, verifikasi, dan halaman perantara shortlink). Perubahan tampil di halaman publik dalam ±1 menit.') : null);
     // Kartu 2: logo QR
     const qrIn = h('input', { type: 'file', id: 'qr-file', accept: LOGO_TYPES.join(',') });
     const sample = h('canvas', { 'aria-label': 'Contoh QR dengan logo', style: 'width:180px;height:180px' });

@@ -1,5 +1,6 @@
 import { APP, ENV, shortBase } from '../config';
 import { platformSettings } from '../session';
+import { publicBrandBoot } from '../publicBrand';
 
 /** JSON yang aman disisipkan ke dalam <script type="application/json">. */
 export function safeJsonForHtml(v: unknown): string {
@@ -29,10 +30,11 @@ export type SpaMode = 'app' | 'sign' | 'verify' | 'reset' | 'invite' | 'qsign' |
 export async function spaPage(mode: SpaMode, token = '', notice = ''): Promise<Response> {
   let allowRegistration = true;
   try { allowRegistration = !!(await platformSettings()).allowRegistration; } catch { /* DB belum siap: tampilkan default */ }
+  const brand = await publicBrandBoot();
   const boot = {
     mode, token: String(token).slice(0, 200), appName: APP.NAME, tagline: APP.TAGLINE, version: APP.VERSION, webAppUrl: ENV.appUrl,
     shortBase: shortBase(), allowRegistration, assurance: APP.ASSURANCE_LABEL, maxPdfMb: Math.round(APP.MAX_PDF_BYTES / 1048576),
-    passwordMin: APP.PASSWORD_MIN, demo: false, notice: String(notice).slice(0, 200)
+    passwordMin: APP.PASSWORD_MIN, brand, demo: false, notice: String(notice).slice(0, 200)
   };
   const titles: Record<SpaMode, string> = { app: APP.NAME, sign: 'Tanda tangani dokumen', verify: 'Verifikasi dokumen', reset: 'Atur ulang password', invite: 'Undangan tim', qsign: 'Permintaan tanda tangan', qverify: 'Verifikasi tanda tangan' };
   const js = ['core', 'codes', 'app', 'pages', 'billing', 'public', 'ttd'].map((f) => `<script src="/js/${f}.js?v=${ASSET_V}" defer></script>`).join('');

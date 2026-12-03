@@ -26,7 +26,7 @@ function planCards(data, onPick) {
 const Home = {
   render(root) {
     const top = h('header', { class: 'home-top' },
-      h('div', { class: 'brand' }, h('span', { class: 'brand-logo' }, icon('shield', 20)), BOOT.appName),
+      publicBrandMark(),
       h('nav', { class: 'row' },
         h('a', { class: 'btn ghost sm hide-sm', href: '#harga', onclick: (e) => { e.preventDefault(); $('#harga').scrollIntoView({ behavior: 'smooth' }); } }, 'Harga'),
         h('a', { class: 'btn ghost sm hide-sm', href: '/verify' }, 'Verifikasi dokumen'),

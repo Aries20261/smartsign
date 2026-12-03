@@ -77,6 +77,8 @@ const App = {
   /** Logo + nama brand di sidebar: logo ruang kerja bila diunggah admin, selain itu logo bawaan aplikasi. */
   brandMark() {
     const b = Brand.info();
+    // Ruang kerja tanpa brand sendiri memakai brand publik platform (bila ada), lalu logo bawaan.
+    if (!b.logoV && !b.name && BOOT.brand && (BOOT.brand.logo || BOOT.brand.name)) { const el = publicBrandMark(); el.id = 'brand-mark'; return el; }
     const mark = h('span', { class: 'brand-logo' }, icon('shield', 20));
     const el = h('div', { class: 'brand', id: 'brand-mark' }, mark, h('span', { class: 'brand-name ellipsis', text: b.name || BOOT.appName }));
     if (b.logoV) {
@@ -138,7 +140,7 @@ Pages.notFound = (c) => c.appendChild(emptyState('help', 'Halaman tidak ditemuka
 const Auth = {
   frame(root, title, sub, body, foot) {
     root.appendChild(h('div', { class: 'auth-wrap' }, h('div', { class: 'card auth-card' },
-      h('div', { class: 'brand' }, h('span', { class: 'brand-logo' }, icon('shield', 20)), BOOT.appName),
+      publicBrandMark(),
       h('h1', { style: 'text-align:center;font-size:1.25rem', text: title }), sub ? h('p', { class: 'muted', style: 'text-align:center', text: sub }) : null, body, foot || null,
       h('p', { style: 'text-align:center;margin-top:14px' }, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => Auth.setView('home') }, '← Kembali ke beranda')))));
   },

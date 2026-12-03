@@ -6,6 +6,7 @@ import { me, requireSession, type Ctx } from '../session';
 import { str } from '../util';
 import { getFile, putFile, removeFiles } from '../storage';
 import { checkPng, PNG_MAX_BYTES as MAX_BYTES } from '../png';
+import { invalidatePublicBrand } from '../publicBrand';
 
 /**
  * Logo brand ruang kerja (tampil di sidebar) dan logo QR (ditanam di tengah QR/barcode).
@@ -82,6 +83,7 @@ export async function saveBrandName(p: any, u: Ctx) {
 }
 
 async function fresh(u: Ctx) {
+  invalidatePublicBrand(); // halaman publik memakai brand ruang kerja superadmin
   const f = await requireSession(u.sb, u);
   return { ...(await getBranding({}, f)), me: me(f) };
 }
