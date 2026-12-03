@@ -1,4 +1,4 @@
-import { ENV } from '@/server/config';
+import { APP, ENV } from '@/server/config';
 import { db } from '@/server/db';
 import { adminClient, BUCKET } from '@/server/supabase';
 
@@ -48,5 +48,8 @@ export async function GET() {
     checks.storage = error ? 'GAGAL: ' + hint(error.message) + (/not found/i.test(error.message) ? ' (jalankan init.sql untuk membuat bucket)' : '') : data ? 'OK' : 'GAGAL';
   } catch (e: any) { checks.storage = 'GAGAL: ' + hint(String(e?.message || e)); }
   const ok = Object.values(checks).every((v) => v.startsWith('OK'));
-  return Response.json({ ok, checks, env }, { status: ok ? 200 : 500, headers: { 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
+  // Versi yang sedang berjalan: cocokkan "commit" dengan commit terbaru di GitHub untuk memastikan deploy sudah terbaru.
+  const versi = { app: APP.VERSION, build: process.env.SMARTSIGN_BUILD_ID || '', builtAt: process.env.SMARTSIGN_BUILD_AT || '',
+    commit: process.env.VERCEL_GIT_COMMIT_SHA || '', branch: process.env.VERCEL_GIT_COMMIT_REF || '', vercelEnv: process.env.VERCEL_ENV || '' };
+  return Response.json({ ok, versi, checks, env }, { status: ok ? 200 : 500, headers: { 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
 }

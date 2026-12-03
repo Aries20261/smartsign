@@ -61,7 +61,8 @@ const App = {
       NAV.map((g) => [h('div', { class: 'nav-group', text: g.group }),
         g.items.filter((it) => it[3].indexOf(me.role) >= 0).map((it) => h('a', { href: '#/' + it[0], dataset: { nav: it[0] } }, icon(it[2]), it[1]))]),
       can.superadmin() ? h('a', { href: '#/platform', dataset: { nav: 'platform' } }, icon('gear'), 'Platform (superadmin)') : null);
-    const sidebar = h('aside', { class: 'sidebar', id: 'sidebar' }, App.brandMark(), navEl);
+    const sidebar = h('aside', { class: 'sidebar', id: 'sidebar' }, App.brandMark(), navEl,
+      h('div', { class: 'small faint', style: 'padding:16px 10px 4px', title: 'Versi aplikasi yang sedang dimuat' }, 'Versi ' + BOOT.version + (BOOT.build ? ' · ' + BOOT.build : '')));
     const wsSelect = me.workspaces.length > 1 ? h('select', { 'aria-label': 'Ganti ruang kerja', style: 'max-width:220px', onchange: (e) => Actions.switchWs(e.target) },
       me.workspaces.map((w) => h('option', { value: w.workspaceId, selected: w.workspaceId === me.workspaceId ? true : null }, w.nama))) : h('span', { class: 'ws-name', text: me.workspaceName });
     const top = h('header', { class: 'topbar' },
