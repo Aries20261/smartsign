@@ -76,7 +76,7 @@ const App = {
   },
   renderRoute() {
     const content = $('#content');
-    if (!content) return;
+    if (!content || !State.me) return; // belum login: halaman aplikasi tidak dirender (mis. hash #/links di beranda publik)
     const r = App.parseHash();
     State.route = r.page; State.params = r;
     $all('[data-nav]').forEach((a) => { if (a.dataset.nav === r.page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
@@ -367,10 +367,12 @@ Pages.links = (c, r) => {
         h('td', { dataset: { label: 'Status' } }, badge(l.status === 'arsip' ? 'arsip' : l.effectiveStatus === 'ok' ? 'aktif' : l.effectiveStatus)),
         h('td', { dataset: { label: 'Klik' } }, h('span', { text: num(l.clicks) + (l.maxClicks ? ' / ' + num(l.maxClicks) : '') })),
         h('td', { dataset: { label: 'Kedaluwarsa' } }, h('span', { class: 'small', text: l.expiresAt ? d(l.expiresAt) : 'Tidak ada' })),
-        h('td', { dataset: { label: 'Aksi' } }, h('div', { class: 'row', style: 'justify-content:flex-end;gap:4px' },
+        h('td', { dataset: { label: 'Aksi' } }, h('div', { class: 'row', style: 'justify-content:flex-end;gap:4px;flex-wrap:nowrap' },
           h('button', { class: 'btn sm icon', 'aria-label': 'Salin ' + l.shortUrl, title: 'Salin URL pendek', dataset: { action: 'copy', text: l.shortUrl } }, icon('copy', 16)),
           h('a', { class: 'btn sm icon', href: '#/qr?link=' + l.id, 'aria-label': 'Buat QR untuk ' + l.title, title: 'QR' }, icon('qr', 16)),
-          h('a', { class: 'btn sm', href: '#/links/' + l.id }, 'Detail')))))))));
+          h('a', { class: 'btn sm', href: '#/links/' + l.id }, 'Detail'),
+          l.canEdit && l.status !== 'diblokir' ? h('button', { class: 'btn sm icon danger', type: 'button', 'aria-label': 'Hapus ' + l.title, title: 'Hapus shortlink',
+            onclick: (e) => deleteLinkFlow(e.currentTarget, l, () => { if (pg.rows.length === 1 && st.page > 1) st.page--; reload(); }) }, icon('trash', 16)) : null))))))));
     list.appendChild(pager(pg, (p) => { st.page = p; reload(); }));
   });
   const deb = debounce(() => { st.q = q.value.trim(); st.page = 1; reload(); }, 350);
@@ -380,6 +382,25 @@ Pages.links = (c, r) => {
   reload();
   if (r.params.new && can.edit()) linkForm(null, reload);
 };
+
+/** Hapus shortlink dengan konfirmasi. Server tetap memeriksa bahwa pengguna adalah pemilik tautan atau admin. */
+async function deleteLinkFlow(btn, l, onDone) {
+  if (!(await confirmDialog('Hapus shortlink?', 'Tautan /' + l.slug + ' dan QR-nya akan berhenti berfungsi, dan slug ini tidak bisa dipakai lagi. Riwayat & statistik tetap tersimpan untuk audit.', 'Hapus', true))) return;
+  await withBusy(btn, async () => {
+    try { await callApi('link.delete', { id: l.id }); toast('Shortlink /' + l.slug + ' dihapus.', 'ok'); if (onDone) onDone(); }
+    catch (e) { toastErr(e); }
+  });
+}
+const LINK_FIELD_LABEL = { dibuat: 'Dibuat', destination: 'Tujuan', slug: 'Slug', title: 'Judul', expiresAt: 'Kedaluwarsa', activeFrom: 'Aktif mulai', maxClicks: 'Batas klik',
+  campaign: 'Kampanye', tags: 'Tag', interstitial: 'Halaman peringatan', notes: 'Catatan', password: 'Password', status: 'Status' };
+const LINK_SOURCE_LABEL = { qr: 'QR', langsung: 'Langsung', direct: 'Langsung', ui: 'Aplikasi', impor: 'Impor', publik: 'Publik' };
+function linkVersionValue(field, v) {
+  if (!v) return '–';
+  if ((field === 'expiresAt' || field === 'activeFrom') && !isNaN(Date.parse(v))) return dt(v);
+  if (field === 'status') return (STATUS_META[v] && STATUS_META[v][2]) || (v === 'dihapus' ? 'Dihapus' : v);
+  if (field === 'interstitial') return v === 'always' ? 'Selalu tampil' : 'Otomatis';
+  return v;
+}
 
 function linkForm(link, onSaved) {
   const isEdit = !!link;
@@ -458,26 +479,40 @@ function linkDetail(c, id) {
   c.appendChild(h('a', { href: '#/links', class: 'small' }, '‹ Kembali ke daftar'));
   const body = h('div', { style: 'margin-top:8px' });
   c.appendChild(body);
-  const load = () => loadInto(body, () => callApi('link.get', { id: id }), (dta) => {
+  const load = async () => {
+    clear(body).appendChild(skeleton(6));
+    let dta;
+    try { dta = await callApi('link.get', { id: id }); }
+    catch (e) {
+      if (e.code === 'UNAUTHORIZED') return;
+      clear(body).appendChild(e.code === 'NOT_FOUND'
+        ? emptyState('link', 'Shortlink tidak ditemukan', 'Tautan ini mungkin sudah dihapus atau milik ruang kerja lain.', h('a', { class: 'btn primary', href: '#/links' }, 'Kembali ke daftar'))
+        : errorState(e, load));
+      return;
+    }
+    clear(body);
+    renderDetail(dta);
+  };
+  function renderDetail(dta) {
     const l = dta.link;
-    const statusBtns = l.canEdit && l.status !== 'diblokir' ? [
+    const editable = l.canEdit && l.status !== 'diblokir';
+    const statusBtns = editable ? [
       l.status !== 'aktif' ? h('button', { class: 'btn sm', onclick: (e) => setStatus(e.currentTarget, 'aktif') }, 'Aktifkan') : h('button', { class: 'btn sm', onclick: (e) => setStatus(e.currentTarget, 'nonaktif') }, 'Nonaktifkan'),
       l.status !== 'arsip' ? h('button', { class: 'btn sm', onclick: (e) => setStatus(e.currentTarget, 'arsip') }, 'Arsipkan') : null,
-      h('button', { class: 'btn sm danger', onclick: (e) => setStatus(e.currentTarget, 'dihapus') }, 'Hapus')] : [];
+      h('button', { class: 'btn sm danger', onclick: (e) => deleteLinkFlow(e.currentTarget, l, () => App.go('links')) }, icon('trash', 16), 'Hapus')] : [];
     async function setStatus(btn, s) {
-      if (s === 'dihapus' && !(await confirmDialog('Hapus shortlink?', 'Tautan /' + l.slug + ' dan QR-nya akan berhenti berfungsi. Riwayat & statistik tetap tersimpan untuk audit.', 'Hapus', true))) return;
       if (s === 'nonaktif' && !(await confirmDialog('Nonaktifkan shortlink?', 'Pengunjung akan melihat pesan bahwa tautan tidak aktif.', 'Nonaktifkan'))) return;
-      withBusy(btn, async () => { try { await callApi('link.status', { id: l.id, status: s }); toast('Status diperbarui.', 'ok'); s === 'dihapus' ? App.go('links') : load(); } catch (e) { toastErr(e); } });
+      withBusy(btn, async () => { try { await callApi('link.status', { id: l.id, status: s }); toast('Status diperbarui.', 'ok'); load(); } catch (e) { toastErr(e); } });
     }
     const qrBox = h('div', { class: 'qr-stage', style: 'min-height:200px' });
     const cv = h('canvas', { 'aria-label': 'Pratinjau QR ' + l.shortUrl });
     qrBox.appendChild(cv);
     drawQr(cv, qrContent(l, 'short'), { size: 240, margin: 4, fg: '#000000', bg: '#ffffff', ecl: 'M' }).catch(() => { clear(qrBox).appendChild(h('p', { class: 'muted' }, 'Pratinjau QR gagal dimuat.')); });
-    body.appendChild(pageHead(l.title, null, [l.canEdit && l.status !== 'diblokir' ? h('button', { class: 'btn primary', onclick: () => linkForm(l, load) }, 'Ubah') : null, h('a', { class: 'btn', href: '#/qr?link=' + l.id }, icon('qr', 16), 'Desain QR'), statusBtns]));
+    body.appendChild(pageHead(l.title, null, [editable ? h('button', { class: 'btn primary', onclick: () => linkForm(l, load) }, 'Ubah') : null, h('a', { class: 'btn', href: '#/qr?link=' + l.id }, icon('qr', 16), 'Desain QR'), h('a', { class: 'btn', href: '#/analytics?link=' + l.id }, icon('chart', 16), 'Analitik'), statusBtns]));
     body.appendChild(h('div', { class: 'grid grid-2' },
       h('section', { class: 'card' }, h('dl', { class: 'kv' },
-        h('dt', null, 'URL pendek'), h('dd', null, h('span', { class: 'mono', text: l.shortUrl }), ' ', h('button', { class: 'btn sm icon', 'aria-label': 'Salin URL pendek', dataset: { action: 'copy', text: l.shortUrl } }, icon('copy', 16))),
-        h('dt', null, 'Tujuan'), h('dd', null, h('span', { class: 'mono', text: l.destination })),
+        h('dt', null, 'URL pendek'), h('dd', null, h('a', { class: 'mono', href: l.shortUrl, target: '_blank', rel: 'noopener noreferrer', text: l.shortUrl }), ' ', h('button', { class: 'btn sm icon', 'aria-label': 'Salin URL pendek', title: 'Salin URL pendek', dataset: { action: 'copy', text: l.shortUrl } }, icon('copy', 16))),
+        h('dt', null, 'Tujuan'), h('dd', null, h('span', { class: 'mono', text: l.destination }), ' ', h('a', { class: 'btn sm icon', href: l.destination, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Buka URL tujuan di tab baru', title: 'Buka tujuan' }, icon('ext', 16))),
         h('dt', null, 'Status'), h('dd', null, badge(l.status === 'arsip' ? 'arsip' : l.effectiveStatus === 'ok' ? 'aktif' : l.effectiveStatus)),
         h('dt', null, 'Klik'), h('dd', { text: num(l.clicks) + (l.maxClicks ? ' dari batas ' + num(l.maxClicks) : '') }),
         h('dt', null, 'Kedaluwarsa'), h('dd', { text: l.expiresAt ? dt(l.expiresAt) : 'Tidak ada' }),
@@ -485,19 +520,23 @@ function linkDetail(c, id) {
         h('dt', null, 'Proteksi'), h('dd', { text: (l.hasPassword ? 'Password · ' : '') + (l.interstitial === 'always' ? 'Selalu tampilkan peringatan' : 'Peringatan otomatis') }),
         l.campaign ? [h('dt', null, 'Kampanye'), h('dd', { text: l.campaign })] : null,
         l.tags ? [h('dt', null, 'Tag'), h('dd', null, l.tags.split(',').map((t) => h('span', { class: 'chip', style: 'margin:0 4px 4px 0', text: t.trim() })))] : null,
-        h('dt', null, 'Dibuat'), h('dd', { text: dt(l.createdAt) })),
+        l.notes ? [h('dt', null, 'Catatan'), h('dd', { text: l.notes })] : null,
+        h('dt', null, 'Dibuat'), h('dd', { text: dt(l.createdAt) }),
+        l.updatedAt && l.updatedAt !== l.createdAt ? [h('dt', null, 'Diperbarui'), h('dd', { text: dt(l.updatedAt) })] : null),
         l.riskFlags && l.riskFlags.length ? h('div', { class: 'callout warn', style: 'margin-top:12px' }, h('b', null, 'Indikasi risiko (skor ' + l.riskScore + '):'), h('ul', null, l.riskFlags.map((f) => h('li', { text: f })))) : null),
       h('section', { class: 'card' }, h('h2', null, 'QR Code'), qrBox, h('p', { class: 'small muted', style: 'margin-top:8px' }, 'QR mengarah ke URL pendek, jadi tetap berlaku walau URL tujuan diubah.'))));
     const s = dta.stats;
-    body.appendChild(h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', null, 'Statistik 30 hari'), h('span', { class: 'small muted' }, num(s.total) + ' klik · ' + num(s.totalQr) + ' dari QR')),
-      barChart(s.series.map((x) => ({ label: d(x.date), short: x.date.slice(8) + '/' + x.date.slice(5, 7), value: x.total })), { label: 'Klik per hari untuk ' + l.title, unit: ' klik' }),
-      h('div', { class: 'grid grid-3', style: 'margin-top:12px' }, h('div', null, h('h3', null, 'Perangkat'), hbars(s.devices, s.total)), h('div', null, h('h3', null, 'Sumber'), hbars(s.sources, s.total)), h('div', null, h('h3', null, 'Browser'), hbars(s.browsers, s.total)))));
+    const sources = s.sources.map((x) => ({ key: LINK_SOURCE_LABEL[x.key] || x.key, count: x.count }));
+    body.appendChild(h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', null, 'Statistik 30 hari'), h('span', { class: 'small muted' }, num(s.total) + ' klik · ' + num(s.unique) + ' pengunjung unik · ' + num(s.totalQr) + ' dari QR')),
+      s.total ? barChart(s.series.map((x) => ({ label: d(x.date), short: x.date.slice(8) + '/' + x.date.slice(5, 7), value: x.total })), { label: 'Klik per hari untuk ' + l.title, unit: ' klik' })
+        : h('p', { class: 'muted' }, 'Belum ada klik dalam 30 hari terakhir.' + (l.clicks ? ' Total klik sepanjang waktu: ' + num(l.clicks) + '.' : '')),
+      s.total ? h('div', { class: 'grid grid-3', style: 'margin-top:12px' }, h('div', null, h('h3', null, 'Perangkat'), hbars(s.devices, s.total)), h('div', null, h('h3', null, 'Sumber'), hbars(sources, s.total)), h('div', null, h('h3', null, 'Browser'), hbars(s.browsers, s.total))) : null));
     body.appendChild(h('section', { class: 'card' }, h('h2', null, 'Riwayat perubahan'),
       dta.versions.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'responsive' }, h('thead', null, h('tr', null, ['Waktu', 'Oleh', 'Kolom', 'Sebelum', 'Sesudah'].map((t) => h('th', { text: t })))),
-        h('tbody', null, dta.versions.map((v) => h('tr', null, h('td', { dataset: { label: 'Waktu' }, text: dt(v.at) }), h('td', { dataset: { label: 'Oleh' }, text: v.by }), h('td', { dataset: { label: 'Kolom' }, text: v.field }),
-          h('td', { dataset: { label: 'Sebelum' } }, h('span', { class: 'small mono', text: v.oldValue || '–' })), h('td', { dataset: { label: 'Sesudah' } }, h('span', { class: 'small mono', text: v.newValue || '–' }))))))) : h('p', { class: 'muted' }, 'Belum ada perubahan.')));
+        h('tbody', null, dta.versions.map((v) => h('tr', null, h('td', { dataset: { label: 'Waktu' }, text: dt(v.at) }), h('td', { dataset: { label: 'Oleh' }, text: v.by }), h('td', { dataset: { label: 'Kolom' }, text: LINK_FIELD_LABEL[v.field] || v.field }),
+          h('td', { dataset: { label: 'Sebelum' } }, h('span', { class: 'small mono', text: linkVersionValue(v.field, v.oldValue) })), h('td', { dataset: { label: 'Sesudah' } }, h('span', { class: 'small mono', text: linkVersionValue(v.field, v.newValue) }))))))) : h('p', { class: 'muted' }, 'Belum ada perubahan.')));
     if (dta.codes.length) body.appendChild(h('section', { class: 'card' }, h('h2', null, 'Versi desain kode'), h('ul', null, dta.codes.map((cd) => h('li', null, (cd.format === 'qr' ? 'QR' : 'Code 128') + ' v' + cd.version + ' · ' + dt(cd.createdAt) + ' · ' + cd.design.size + 'px · ' + cd.design.fg + '/' + cd.design.bg + ' ', h('a', { href: '#/qr?link=' + l.id + '&asset=' + cd.id }, 'Buka'))))));
-  });
+  }
   load();
 }
 function qrContent(l, mode) { return mode === 'slug' ? l.slug : l.shortUrl + (l.shortUrl.indexOf('?') >= 0 ? '&q=1' : '?q=1'); }

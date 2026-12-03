@@ -76,6 +76,7 @@ export const ROUTES: Record<string, Route> = {
   'link.bulkCreate': { roles: EDIT, fn: L.bulkCreateLinks },
   'link.update': { roles: EDIT, fn: L.updateLink },
   'link.status': { roles: EDIT, fn: L.setLinkStatus },
+  'link.delete': { roles: EDIT, fn: L.deleteLink },
   'link.stats': { roles: READ, fn: L.linkStats },
   'link.export': { roles: ['admin', 'editor', 'auditor'], fn: L.exportLinks },
   'link.exportClicks': { roles: ['admin', 'editor', 'auditor'], fn: L.exportClicks },
