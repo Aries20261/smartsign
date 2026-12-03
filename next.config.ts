@@ -9,7 +9,12 @@ const securityHeaders = [
   { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' }
 ];
 
+// ID build unik untuk setiap build (commit Vercel bila ada, selain itu waktu build). Dipakai sebagai ?v= aset JS/CSS
+// agar cache "immutable" selalu diganti saat deploy baru, juga untuk deploy manual/CLI yang tidak punya commit.
+const BUILD_ID = (process.env.VERCEL_GIT_COMMIT_SHA || '').slice(0, 10) || 'b' + Date.now().toString(36);
+
 const nextConfig: NextConfig = {
+  env: { SMARTSIGN_BUILD_ID: BUILD_ID, SMARTSIGN_BUILD_AT: new Date().toISOString() },
   poweredByHeader: false,
   reactStrictMode: true,
   serverExternalPackages: ['postgres', 'nodemailer', 'pdf-lib'],
