@@ -67,6 +67,10 @@ function env(name: string, fallback = ''): string {
   return v == null || v === '' ? fallback : v;
 }
 
+/** Kunci bawaan versi lama. Hanya dipakai selama APP_SECRET belum diisi. */
+const LEGACY_SECRET = 'smartsign';
+let warnedSecret = false;
+
 export const ENV = {
   get appUrl() { return env('APP_URL', 'http://localhost:3000').replace(/\/+$/, ''); },
   get shortDomain() { return env('SHORT_DOMAIN').replace(/\/+$/, ''); },
@@ -76,14 +80,28 @@ export const ENV = {
   get supabaseSecretKey() { return env('SUPABASE_SECRET_KEY', env('SUPABASE_SERVICE_ROLE_KEY')); },
   get appSecret() { return env('APP_SECRET'); },
   /**
-   * Kunci rahasia untuk HMAC/enkripsi. Di produksi wajib diisi (gagal tertutup);
-   * nilai cadangan tetap hanya dipakai saat pengembangan lokal.
+   * Kunci rahasia untuk HMAC/enkripsi. Bila APP_SECRET belum diisi, aplikasi tetap berjalan
+   * memakai kunci lama ('smartsign') agar barcode TTD dan data terenkripsi yang sudah ada tetap
+   * terbaca, tetapi /api/health menandainya sebagai peringatan dan log server mencatatnya.
+   * Isi APP_SECRET (min 32 karakter) secepatnya; lihat docs/env-setup.md soal migrasi kunci.
    */
   get secret() {
     const v = env('APP_SECRET');
     if (v) return v;
-    if (process.env.NODE_ENV === 'production') throw new Error('APP_SECRET belum diatur (wajib di produksi, minimal 32 karakter).');
-    return 'smartsign-dev-only';
+    if (process.env.NODE_ENV === 'production' && !warnedSecret) {
+      warnedSecret = true;
+      console.error(JSON.stringify({ at: 'config', level: 'warn', msg: 'APP_SECRET belum diatur; memakai kunci lama yang tidak aman.' }));
+    }
+    return LEGACY_SECRET;
+  },
+  get secretIsLegacy() { return !env('APP_SECRET'); },
+  /**
+   * Kunci lama yang masih diterima untuk MEMBACA (dekripsi & validasi barcode) setelah APP_SECRET diganti.
+   * Pisahkan dengan koma. Untuk instalasi yang sebelumnya tanpa APP_SECRET, isi 'smartsign' sementara.
+   */
+  get previousSecrets() {
+    const cur = env('APP_SECRET') || LEGACY_SECRET;
+    return env('APP_SECRET_PREVIOUS').split(',').map((x) => x.trim()).filter((x) => x && x !== cur);
   },
   get smtpUrl() { return env('SMTP_URL'); },
   get mailFrom() { return env('MAIL_FROM', 'SmartSign <no-reply@localhost>'); },

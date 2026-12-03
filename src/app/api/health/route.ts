@@ -10,9 +10,9 @@ export async function GET() {
   const env = {
     APP_URL: ENV.appUrl, NEXT_PUBLIC_SUPABASE_URL: ENV.supabaseUrl || 'BELUM DIISI',
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: !!ENV.supabasePublicKey, SUPABASE_SECRET_KEY: !!ENV.supabaseSecretKey,
-    DATABASE_URL: !!ENV.databaseUrl, APP_SECRET: ENV.appSecret.length >= 32 ? true : ENV.appSecret ? 'terlalu pendek (min 32)' : false,
+    DATABASE_URL: !!ENV.databaseUrl, APP_SECRET: ENV.appSecret.length >= 32 ? true : ENV.appSecret ? 'terlalu pendek (min 32)' : 'belum diatur (memakai kunci lama, tidak aman)',
     SUPERADMIN_EMAILS: ENV.superadminEmails.length, SMTP_URL: !!ENV.smtpUrl, CRON_SECRET: !!ENV.cronSecret,
-    MAYAR_API_KEY: !!ENV.mayarApiKey, MAYAR_WEBHOOK_TOKEN: !!ENV.mayarWebhookToken
+    MAYAR_API_KEY: ENV.mayarApiKey ? true : 'belum diatur (pembayaran nonaktif)', MAYAR_WEBHOOK_TOKEN: ENV.mayarWebhookToken ? true : 'belum diatur (webhook nonaktif)'
   };
   const checks: Record<string, string> = {};
   const hint = (m: string) => {

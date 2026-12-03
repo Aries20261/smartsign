@@ -24,7 +24,8 @@ const otpHash = (id: string, code: string) => sha256Hex('qsotp:' + id + ':' + co
 const LABEL: Record<string, string> = { pending: 'Menunggu tanda tangan', signed: 'Sudah ditandatangani', expired: 'Kedaluwarsa', cancelled: 'Dibatalkan' };
 
 /* ---------- token: disimpan sebagai hash (untuk mencari) + terenkripsi (agar admin bisa menyalin ulang tautan) ---------- */
-const key = () => crypto.createHash('sha256').update('qsign:' + ENV.secret).digest();
+const keyOf = (secret: string) => crypto.createHash('sha256').update('qsign:' + secret).digest();
+const key = () => keyOf(ENV.secret);
 function enc(token: string): string {
   const iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', key(), iv);
@@ -32,12 +33,15 @@ function enc(token: string): string {
   return Buffer.concat([iv, c.getAuthTag(), body]).toString('base64url');
 }
 function dec(v: string): string {
-  try {
-    const b = Buffer.from(v, 'base64url');
-    const d = crypto.createDecipheriv('aes-256-gcm', key(), b.subarray(0, 12));
-    d.setAuthTag(b.subarray(12, 28));
-    return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8');
-  } catch { return ''; }
+  for (const s of [ENV.secret, ...ENV.previousSecrets]) {
+    try {
+      const b = Buffer.from(v, 'base64url');
+      const d = crypto.createDecipheriv('aes-256-gcm', keyOf(s), b.subarray(0, 12));
+      d.setAuthTag(b.subarray(12, 28));
+      return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8');
+    } catch { /* coba kunci berikutnya */ }
+  }
+  return '';
 }
 const tokenHash = (t: string) => sha256Hex('qsign:' + t);
 export const qsignLink = (token: string) => ENV.appUrl + '/ttd?token=' + encodeURIComponent(token);
@@ -54,7 +58,10 @@ export function isQsignPayload(text: string): boolean { return String(text || ''
 export function parseQsignPayload(text: string): string | null {
   const m = /^SSTTD1:(TTD-[A-Z0-9]{6,20}):([0-9A-F]{20})$/.exec(String(text || '').trim().toUpperCase());
   if (!m) return null;
-  return qsignQrPayload(m[1]) === m[0] ? m[1] : null;
+  if (qsignQrPayload(m[1]) === m[0]) return m[1];
+  // Barcode yang dicetak sebelum APP_SECRET diganti tetap valid selama kunci lamanya ada di APP_SECRET_PREVIOUS.
+  for (const s of ENV.previousSecrets) if (QR_PREFIX + m[1] + ':' + hmacHex(s, 'qsign-qr:' + m[1]).slice(0, 20).toUpperCase() === m[0]) return m[1];
+  return null;
 }
 
 /** Link penandatanganan hanya untuk admin atau pembuat permintaan (bukan Pembaca/Auditor/Editor lain). */
