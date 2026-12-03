@@ -31,6 +31,70 @@ function qrChecks(design, n) {
   out.push({ level: 'info', text: 'Ukuran cetak minimal yang disarankan: ' + Math.max(2, Math.ceil((n + design.margin * 2) * 0.33 / 10)) + ' cm (≈0,33 mm per modul).' });
   return out;
 }
+/* ---------- Logo: brand ruang kerja & logo di tengah QR ---------- */
+const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+/**
+ * Memproses berkas logo di perangkat: hanya PNG/JPG/WEBP (SVG ditolak), maks. 5 MB, lalu digambar ulang ke canvas
+ * dan diekspor sebagai PNG bersih (tanpa metadata/skrip) berukuran maks. `maxDim` px dan ≤ 300 KB.
+ */
+async function logoToPng(file, maxDim) {
+  if (!file || LOGO_TYPES.indexOf(file.type) < 0) throw { message: 'Gunakan gambar PNG, JPG, atau WEBP (SVG tidak didukung demi keamanan).' };
+  if (file.size > 5 * 1048576) throw { message: 'Ukuran berkas logo maksimal 5 MB.' };
+  const img = await fileToImage(file);
+  if (img.naturalWidth < 16 || img.naturalHeight < 16) throw { message: 'Logo terlalu kecil (minimal 16×16 piksel).' };
+  let dim = maxDim || 512;
+  for (let i = 0; i < 4; i++) {
+    const sc = Math.min(1, dim / Math.max(img.naturalWidth, img.naturalHeight));
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(16, Math.round(img.naturalWidth * sc)); cv.height = Math.max(16, Math.round(img.naturalHeight * sc));
+    const ctx = cv.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, cv.width, cv.height);
+    const url = cv.toDataURL('image/png');
+    if (url.length <= 400000) return url; // ≈ 300 KB biner
+    dim = Math.round(dim * 0.7);
+  }
+  throw { message: 'Logo terlalu rumit untuk dikompres di bawah 300 KB. Gunakan gambar yang lebih sederhana.' };
+}
+function dataUrlToImage(url) {
+  return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej({ message: 'Gambar logo gagal dimuat.' }); i.src = url; });
+}
+/** Cache logo ruang kerja aktif (diambil sekali per versi logo). */
+const Brand = {
+  key: '', data: null, pending: null, imgs: {},
+  info() { return (State.me && State.me.brand) || { name: '', logoV: 0, qrLogoV: 0 }; },
+  load(force) {
+    if (!State.me) return Promise.resolve(null);
+    const b = Brand.info();
+    const key = State.me.workspaceId + ':' + b.logoV + ':' + b.qrLogoV;
+    if (!force && key === Brand.key && (Brand.data || Brand.pending)) return Brand.pending || Promise.resolve(Brand.data);
+    Brand.key = key; Brand.imgs = {};
+    if (!b.logoV && !b.qrLogoV) { Brand.data = { brandLogo: null, qrLogo: null }; Brand.pending = null; return Promise.resolve(Brand.data); }
+    Brand.data = null;
+    Brand.pending = callApi('brand.get', {}).then((d) => { if (Brand.key === key) { Brand.data = d; Brand.pending = null; } return d; })
+      .catch(() => { if (Brand.key === key) { Brand.pending = null; Brand.key = ''; } return null; });
+    return Brand.pending;
+  },
+  set(d) { Brand.data = d; Brand.pending = null; Brand.imgs = {}; Brand.key = State.me ? State.me.workspaceId + ':' + Brand.info().logoV + ':' + Brand.info().qrLogoV : ''; },
+  /** Gambar logo QR ruang kerja (Image) atau null bila belum diunggah. */
+  async qrLogoImg() {
+    const d = await Brand.load();
+    if (!d || !d.qrLogo) return null;
+    if (!Brand.imgs.qr) Brand.imgs.qr = dataUrlToImage(d.qrLogo).catch(() => null);
+    return Brand.imgs.qr;
+  },
+  async qrLogoUrl() { const d = await Brand.load(); return d && d.qrLogo ? d.qrLogo : ''; }
+};
+/** Menggambar logo di tengah QR: kotak ±22% lebar (≈5% luas) dengan bingkai latar, aman untuk koreksi error H (30%). */
+function drawQrLogo(ctx, n, mod, px, bg, logoImg) {
+  const box = Math.floor(n * 0.22) * mod;
+  const x = Math.floor((px - box) / 2), y = x;
+  ctx.fillStyle = bg; ctx.fillRect(x - mod, y - mod, box + mod * 2, box + mod * 2);
+  const w0 = logoImg.naturalWidth || logoImg.width, h0 = logoImg.naturalHeight || logoImg.height;
+  const ratio = Math.min(box / w0, box / h0);
+  const w = w0 * ratio, hh = h0 * ratio;
+  ctx.drawImage(logoImg, x + (box - w) / 2, y + (box - hh) / 2, w, hh);
+}
 async function drawQr(canvas, text, design, logoImg) {
   const ecl = design.logo ? 'H' : design.ecl;
   const m = await qrMatrix(text, ecl);
@@ -42,14 +106,7 @@ async function drawQr(canvas, text, design, logoImg) {
   ctx.fillStyle = design.bg; ctx.fillRect(0, 0, px, px);
   ctx.fillStyle = design.fg;
   for (let r = 0; r < m.n; r++) for (let c = 0; c < m.n; c++) if (m.dark(r, c)) ctx.fillRect((c + design.margin) * mod, (r + design.margin) * mod, mod, mod);
-  if (design.logo && logoImg) {
-    const box = Math.floor(m.n * 0.22) * mod; // ≤ ~5% luas → aman dengan ECL H
-    const x = Math.floor((px - box) / 2), y = x;
-    ctx.fillStyle = design.bg; ctx.fillRect(x - mod, y - mod, box + mod * 2, box + mod * 2);
-    const ratio = Math.min(box / logoImg.width, box / logoImg.height);
-    const w = logoImg.width * ratio, hh = logoImg.height * ratio;
-    ctx.drawImage(logoImg, x + (box - w) / 2, y + (box - hh) / 2, w, hh);
-  }
+  if (design.logo && logoImg) drawQrLogo(ctx, m.n, mod, px, design.bg, logoImg);
   return { n: m.n, moduleSize: mod, px: px, ecl: ecl };
 }
 async function qrSvg(text, design, logoDataUrl) {

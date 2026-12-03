@@ -595,6 +595,32 @@ await test('Hapus shortlink: hanya pemilik/admin, dicek di server', async () => 
   assert((await anon.get('/' + own.link.slug)).status !== 302 || (await anon.get('/' + own.link.slug)).headers.get('location') !== 'https://example.com/hapus', 'link terhapus masih mengarah ke tujuan');
   await alice.fail('link.create', { destination: 'https://example.com/x', title: 'Slug lama', slug: own.link.slug }, 'CONFLICT');
 });
+await test('Brand & logo: hanya admin, PNG divalidasi ketat, tersimpan per ruang kerja', async () => {
+  const png = 'data:image/png;base64,' + makePng(128, 128).toString('base64');
+  await bob.fail('brand.upload', { kind: 'brand', data: png }, 'FORBIDDEN'); // editor
+  await new Client().fail('brand.upload', { kind: 'qr', data: png }, 'UNAUTHORIZED');
+  await alice.fail('brand.upload', { kind: 'brand', data: 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>').toString('base64') }, 'VALIDATION');
+  await alice.fail('brand.upload', { kind: 'brand', data: 'data:image/png;base64,' + Buffer.concat([makePng(64, 64), Buffer.from('<script>')]).toString('base64') }, 'VALIDATION');
+  await alice.fail('brand.upload', { kind: 'brand', data: 'data:image/png;base64,' + makePng(8, 8).toString('base64') }, 'VALIDATION');
+  await alice.fail('brand.upload', { kind: 'x', data: png }, 'VALIDATION');
+  const up = await alice.api('brand.upload', { kind: 'brand', data: png });
+  assert(up.brandLogo === png && up.me.brand.logoV > 0, 'logo brand tidak tersimpan');
+  const q = await alice.api('brand.upload', { kind: 'qr', data: png });
+  assert(q.qrLogo === png && q.me.brand.qrLogoV > 0, 'logo QR tidak tersimpan');
+  await alice.api('brand.name', { brandName: 'Brand Uji ' + RUN });
+  const g = await bob.api('brand.get', {}); // anggota biasa boleh membaca
+  assert(g.brandLogo === png && g.qrLogo === png && g.brandName === 'Brand Uji ' + RUN, 'brand.get salah');
+  const c = await carol.api('brand.get', {}); // ruang kerja lain tidak ikut
+  assert(c.brandLogo === null || c.brandLogo !== png, 'logo bocor ke ruang kerja lain');
+  // simpan pengaturan tidak boleh menghapus logo
+  const st = await alice.raw('settings.get', {});
+  if (st.ok) {
+    const sv = await alice.raw('settings.save', { nama: st.data.workspace.nama, settings: st.data.settings });
+    if (sv.ok) assert((await alice.api('auth.me')).me.brand.logoV === up.me.brand.logoV, 'logo hilang setelah simpan pengaturan');
+  }
+  const rm = await alice.api('brand.remove', { kind: 'qr' });
+  assert(rm.qrLogo === null && rm.me.brand.qrLogoV === 0, 'logo QR tidak terhapus');
+});
 await test('Supabase REST langsung (anon key) tidak bisa membaca tabel', async () => {
   for (const t of ['links', 'documents', 'signers', 'audit_log', 'profiles']) {
     const r = await fetch(SB_URL + '/rest/v1/' + t + '?select=*&limit=1', { headers: { apikey: SB_KEY, authorization: 'Bearer ' + SB_KEY } });

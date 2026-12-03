@@ -155,12 +155,18 @@ export function effectivePlan(plan: string, expiresAt: string | null | undefined
   return PLAN_LIMITS[plan] ? plan : 'free';
 }
 
+/** Ringkasan brand untuk klien: nama brand dan versi logo (0 = tidak ada). Gambarnya diambil lewat brand.get. */
+function brandInfo(s: WsSettings) {
+  const r = s as unknown as Record<string, unknown>;
+  return { name: String(r.brandName || '').slice(0, 40), logoV: Number(r.brandLogoV) || 0, qrLogoV: Number(r.qrLogoV) || 0 };
+}
 export function me(u: Ctx) {
   return {
     userId: u.userId, email: u.email, nama: u.nama, role: u.role, roleLabel: ROLES[u.role] || u.role, platformRole: u.platformRole,
     workspaceId: u.workspaceId, workspaceName: u.workspaceName, workspaces: u.workspaces, mfaEnabled: u.mfaEnabled,
     mfaSetupRequired: u.mfaSetupRequired, mustChangePassword: u.mustChangePassword,
-    plan: u.plan, planLabel: PLAN_LIMITS[u.plan]?.label || u.plan, planExpiresAt: u.planExpiresAt, esignEnabled: u.esignEnabled
+    plan: u.plan, planLabel: PLAN_LIMITS[u.plan]?.label || u.plan, planExpiresAt: u.planExpiresAt, esignEnabled: u.esignEnabled,
+    brand: brandInfo(u.settings)
   };
 }
 

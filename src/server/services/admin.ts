@@ -164,7 +164,8 @@ export async function saveSettings(p: any, u: Ctx) {
   };
   const nama = str(p.nama, 80);
   if (nama.length < 2) throw vErr('nama', 'Nama ruang kerja minimal 2 karakter.');
-  await db()`update workspaces set nama = ${nama}, settings = ${next as never} where id = ${u.workspaceId}`;
+  // digabung (||) agar kunci lain seperti logo brand/QR tidak terhapus
+  await db()`update workspaces set nama = ${nama}, settings = settings || ${db().json(next as never)} where id = ${u.workspaceId}`;
   const slugs = await db()`select slug from links where workspace_id = ${u.workspaceId}`;
   slugs.forEach((l) => invalidateLinkCache(l.slug));
   await audit(u, 'workspace.settings', 'Workspace', u.workspaceId, { nama: u.workspaceName, settings: u.settings }, { nama, settings: next });

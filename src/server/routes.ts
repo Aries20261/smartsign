@@ -6,6 +6,7 @@ import * as S from './services/scan';
 import * as M from './services/admin';
 import * as B from './services/billing';
 import * as Q from './services/qsign';
+import * as BR from './services/brand';
 
 type Fn = (p: any, u: Ctx, info: ReqInfo) => Promise<unknown>;
 type PubFn = (p: any, u: null, info: ReqInfo) => Promise<unknown>;
@@ -118,6 +119,11 @@ export const ROUTES: Record<string, Route> = {
   'team.status': { roles: ADMIN, fn: M.setMemberStatus },
   'team.sendReset': { roles: ADMIN, fn: M.teamSendReset },
   'team.revokeSessions': { roles: ADMIN, fn: M.revokeMemberSessions },
+  // Brand: logo sidebar & logo di tengah QR/barcode
+  'brand.get': { roles: ALL, fn: BR.getBranding },
+  'brand.upload': { roles: ADMIN, fn: BR.uploadLogo },
+  'brand.remove': { roles: ADMIN, fn: BR.removeLogo },
+  'brand.name': { roles: ADMIN, fn: BR.saveBrandName },
   'settings.get': { roles: ADMIN, fn: M.getSettings },
   'settings.save': { roles: ADMIN, fn: M.saveSettings },
   'block.add': { roles: ADMIN, fn: M.addBlock },
