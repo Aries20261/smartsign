@@ -565,6 +565,85 @@ Pages.audit = (c) => {
   show('audit');
 };
 
+/* ================= Brand & Logo (admin) ================= */
+Pages.brand = (c) => {
+  if (!can.admin()) return Pages.notFound(c);
+  c.appendChild(pageHead('Brand & Logo', 'Tampilkan logo dan nama brand Anda di aplikasi, dan tanam logo di tengah QR shortlink serta barcode TTD.'));
+  const body = h('div');
+  c.appendChild(body);
+  const after = (d) => { State.me = d.me; Brand.set(d); App.refreshBrand(); render(d); };
+  const upload = (kind, maxDim, input, btn) => withBusy(btn, async () => {
+    const f = input.files[0];
+    if (!f) return toast('Pilih berkas gambar terlebih dahulu.', 'bad');
+    try {
+      const data = await logoToPng(f, maxDim);
+      if (kind === 'qr') {
+        const ok = await qrLogoScanTest(await dataUrlToImage(data));
+        if (!ok) throw { message: 'QR dengan logo ini gagal terbaca saat diuji. Gunakan logo yang lebih sederhana/kontras atau berlatar polos.' };
+      }
+      after(await callApi('brand.upload', { kind: kind, data: data }));
+      toast(kind === 'qr' ? 'Logo QR disimpan dan lolos uji pindai.' : 'Logo brand disimpan.', 'ok');
+    } catch (e) { toastErr(e); } finally { input.value = ''; }
+  });
+  const remove = (kind, btn) => withBusy(btn, async () => {
+    if (!(await confirmDialog('Hapus logo?', kind === 'qr' ? 'QR dan barcode baru akan dibuat tanpa logo. QR yang sudah dicetak tidak berubah.' : 'Sidebar kembali memakai logo bawaan aplikasi.', 'Hapus logo', true))) return;
+    try { after(await callApi('brand.remove', { kind: kind })); toast('Logo dihapus.', 'ok'); } catch (e) { toastErr(e); }
+  });
+  function render(d) {
+    clear(body);
+    // Kartu 1: logo & nama brand
+    const brandIn = h('input', { type: 'file', id: 'brand-file', accept: LOGO_TYPES.join(',') });
+    const brandPrev = h('div', { class: 'logo-prev' }, d.brandLogo ? h('img', { src: d.brandLogo, alt: 'Logo brand saat ini' }) : h('span', { class: 'brand-logo' }, icon('shield', 28)));
+    const nameForm = h('form', { novalidate: true, class: 'form-grid' }, field('brandName', 'Nama brand di sidebar', { maxlength: 40, value: d.brandName || '', placeholder: BOOT.appName, span: true }, 'Kosongkan untuk memakai nama aplikasi (' + BOOT.appName + ').'));
+    const nameBtn = h('button', { class: 'btn', type: 'submit' }, 'Simpan nama');
+    nameForm.appendChild(h('div', { class: 'span-2' }, nameBtn));
+    nameForm.addEventListener('submit', (e) => { e.preventDefault(); withBusy(nameBtn, async () => { try { after(await callApi('brand.name', { brandName: formData(nameForm).brandName })); toast('Nama brand disimpan.', 'ok'); } catch (er) { showErrors(nameForm, er); } }); });
+    const brandUp = h('button', { class: 'btn primary', type: 'button' }, icon('upload', 16), 'Unggah logo');
+    brandUp.addEventListener('click', () => upload('brand', 256, brandIn, brandUp));
+    const brandRm = d.brandLogo ? h('button', { class: 'btn danger', type: 'button' }, icon('trash', 16), 'Hapus logo') : null;
+    if (brandRm) brandRm.addEventListener('click', () => remove('brand', brandRm));
+    const card1 = h('section', { class: 'card' }, h('h2', null, 'Logo & nama brand'),
+      h('div', { class: 'row', style: 'gap:16px;align-items:center;margin-bottom:12px' }, brandPrev,
+        h('div', { class: 'brand', style: 'padding:0' }, h('span', { class: 'brand-logo' + (d.brandLogo ? ' custom' : '') }, d.brandLogo ? h('img', { src: d.brandLogo, alt: '' }) : icon('shield', 20)), h('span', { text: d.brandName || BOOT.appName }))),
+      h('div', { class: 'field' }, h('label', { for: 'brand-file' }, 'Berkas logo'), brandIn, h('div', { class: 'hint' }, 'PNG, JPG, atau WEBP, maks. 5 MB. Disarankan persegi dengan latar transparan. Logo diperkecil ke 256 px dan dibersihkan di perangkat Anda sebelum diunggah.')),
+      h('div', { class: 'row', style: 'margin-top:8px' }, brandUp, brandRm), h('hr'), nameForm);
+    // Kartu 2: logo QR
+    const qrIn = h('input', { type: 'file', id: 'qr-file', accept: LOGO_TYPES.join(',') });
+    const sample = h('canvas', { 'aria-label': 'Contoh QR dengan logo', style: 'width:180px;height:180px' });
+    const status = h('div', { class: 'small', 'aria-live': 'polite' });
+    const qrUp = h('button', { class: 'btn primary', type: 'button' }, icon('upload', 16), 'Unggah logo QR');
+    qrUp.addEventListener('click', () => upload('qr', 512, qrIn, qrUp));
+    const qrRm = d.qrLogo ? h('button', { class: 'btn danger', type: 'button' }, icon('trash', 16), 'Hapus logo QR') : null;
+    if (qrRm) qrRm.addEventListener('click', () => remove('qr', qrRm));
+    const card2 = h('section', { class: 'card' }, h('h2', null, 'Logo di tengah QR & barcode TTD'),
+      h('p', { class: 'small muted' }, 'Dipakai otomatis untuk QR shortlink (menu QR & Barcode), barcode TTD, dan spesimen TTD Realtime. Koreksi error dinaikkan ke H (30%) dan logo dibatasi ±22% lebar kode supaya QR tetap bisa dipindai.'),
+      h('div', { class: 'row', style: 'gap:16px;align-items:center;margin:10px 0' }, h('div', { class: 'qr-stage' }, sample), status),
+      h('div', { class: 'field' }, h('label', { for: 'qr-file' }, 'Berkas logo QR'), qrIn, h('div', { class: 'hint' }, 'PNG, JPG, atau WEBP, maks. 5 MB. Logo sederhana berkontras tinggi paling mudah dipindai. Setiap logo diuji pindai sebelum disimpan.')),
+      h('div', { class: 'row', style: 'margin-top:8px' }, qrUp, qrRm));
+    body.appendChild(h('div', { class: 'grid grid-2' }, card1, card2));
+    (async () => {
+      try {
+        const img = d.qrLogo ? await dataUrlToImage(d.qrLogo) : null;
+        await drawQr(sample, BOOT.shortBase + 'contoh', { size: 360, margin: 3, fg: '#000000', bg: '#ffffff', ecl: 'M', logo: !!img }, img);
+        if (!img) status.replaceChildren(h('span', { class: 'muted' }, 'Belum ada logo QR. Kode dibuat tanpa logo.'));
+        else { const r = await decodeSource(sample); status.replaceChildren(h('div', { class: 'callout ' + (r ? 'ok' : 'bad') }, r ? '✓ Contoh QR dengan logo terbaca.' : '✕ Contoh QR tidak terbaca. Ganti logo yang lebih sederhana.')); }
+      } catch (e) { status.replaceChildren(h('span', { class: 'err' }, errMsg(e))); }
+    })();
+  }
+  loadInto(body, () => Brand.load(true).then((d) => d || callApi('brand.get', {})), render);
+};
+/** Uji pindai QR berlogo sebelum disimpan: isi pendek (shortlink) dan isi barcode TTD. */
+async function qrLogoScanTest(img) {
+  const cv = document.createElement('canvas');
+  const samples = [BOOT.shortBase + 'Ab3xY9', 'SSTTD1:TTD-ABC123XYZ9:0123456789ABCDEF0123'];
+  for (const t of samples) {
+    await drawQr(cv, t, { size: 480, margin: 4, fg: '#000000', bg: '#ffffff', ecl: 'H', logo: true }, img);
+    const r = await decodeSource(cv);
+    if (!r || r.text !== t) return false;
+  }
+  return true;
+}
+
 /* ================= Pengaturan ruang kerja ================= */
 Pages.settings = (c) => {
   if (!can.admin()) return Pages.notFound(c);

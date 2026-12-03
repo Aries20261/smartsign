@@ -20,12 +20,15 @@ function qsLoadImg(src) { return new Promise((res, rej) => { const i = new Image
 function qsDownloadCanvas(cv, name) { cv.toBlob((b) => downloadBlob(b, name), 'image/png'); }
 /** QR digambar langsung ke canvas (tanpa SVG) agar canvas tidak "tercemar" dan bisa diekspor. */
 async function qsQrCanvas(text, size) {
-  const m = await qrMatrix(text, 'M');
+  // Logo QR ruang kerja (bila diunggah admin) ditanam di tengah; koreksi error dinaikkan ke H agar tetap terbaca.
+  const logo = await Brand.qrLogoImg().catch(() => null);
+  const m = await qrMatrix(text, logo ? 'H' : 'M');
   const margin = 2, total = m.n + margin * 2, mod = Math.floor(size / total), px = mod * total;
   const cv = document.createElement('canvas'); cv.width = px; cv.height = px;
   const ctx = cv.getContext('2d');
   ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, px, px); ctx.fillStyle = '#000000';
   for (let r = 0; r < m.n; r++) for (let c = 0; c < m.n; c++) if (m.dark(r, c)) ctx.fillRect((c + margin) * mod, (r + margin) * mod, mod, mod);
+  if (logo) drawQrLogo(ctx, m.n, mod, px, '#ffffff', logo);
   return cv;
 }
 function qsFitText(ctx, text, maxW, weight, size, minSize) {

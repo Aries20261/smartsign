@@ -6,7 +6,7 @@ const NAV = [
   { group: 'Utama', items: [['dashboard', 'Dasbor', 'home', ROLE_ALL], ['links', 'Shortlink', 'link', ROLE_ALL], ['qr', 'QR & Barcode', 'qr', ROLE_ALL],
     ['docs', 'E-Signature', 'sign', ROLE_ALL], ['ttd', 'TTD Realtime', 'clock', ROLE_ALL], ['scanner', 'Scanner', 'scan', ROLE_ALL], ['analytics', 'Analitik', 'chart', ROLE_ALL]] },
   { group: 'Kelola', items: [['team', 'Tim & Anggota', 'team', ['admin']], ['security', 'Keamanan Akun', 'shield', ROLE_ALL],
-    ['audit', 'Log Audit', 'log', ['admin', 'auditor']], ['billing', 'Paket & Tagihan', 'check', ROLE_ALL], ['settings', 'Pengaturan', 'gear', ['admin']]] }
+    ['audit', 'Log Audit', 'log', ['admin', 'auditor']], ['billing', 'Paket & Tagihan', 'check', ROLE_ALL], ['brand', 'Brand & Logo', 'image', ['admin']], ['settings', 'Pengaturan', 'gear', ['admin']]] }
 ];
 const can = {
   edit: () => State.me && ['admin', 'editor'].indexOf(State.me.role) >= 0,
@@ -61,7 +61,7 @@ const App = {
       NAV.map((g) => [h('div', { class: 'nav-group', text: g.group }),
         g.items.filter((it) => it[3].indexOf(me.role) >= 0).map((it) => h('a', { href: '#/' + it[0], dataset: { nav: it[0] } }, icon(it[2]), it[1]))]),
       can.superadmin() ? h('a', { href: '#/platform', dataset: { nav: 'platform' } }, icon('gear'), 'Platform (superadmin)') : null);
-    const sidebar = h('aside', { class: 'sidebar', id: 'sidebar' }, h('div', { class: 'brand' }, h('span', { class: 'brand-logo' }, icon('shield', 20)), BOOT.appName), navEl);
+    const sidebar = h('aside', { class: 'sidebar', id: 'sidebar' }, App.brandMark(), navEl);
     const wsSelect = me.workspaces.length > 1 ? h('select', { 'aria-label': 'Ganti ruang kerja', style: 'max-width:220px', onchange: (e) => Actions.switchWs(e.target) },
       me.workspaces.map((w) => h('option', { value: w.workspaceId, selected: w.workspaceId === me.workspaceId ? true : null }, w.nama))) : h('span', { class: 'ws-name', text: me.workspaceName });
     const top = h('header', { class: 'topbar' },
@@ -74,6 +74,21 @@ const App = {
       h('a', { href: '#', dataset: { action: 'toggleMenu' } }, icon('menu'), 'Menu'));
     root.appendChild(h('div', { class: 'shell' }, sidebar, h('div', { class: 'main' }, top, h('main', { class: 'content', id: 'content', tabindex: '-1' })), bottom));
   },
+  /** Logo + nama brand di sidebar: logo ruang kerja bila diunggah admin, selain itu logo bawaan aplikasi. */
+  brandMark() {
+    const b = Brand.info();
+    const mark = h('span', { class: 'brand-logo' }, icon('shield', 20));
+    const el = h('div', { class: 'brand', id: 'brand-mark' }, mark, h('span', { class: 'brand-name ellipsis', text: b.name || BOOT.appName }));
+    if (b.logoV) {
+      Brand.load().then((d) => {
+        if (!d || !d.brandLogo || !el.isConnected) return;
+        mark.className = 'brand-logo custom';
+        mark.replaceChildren(h('img', { src: d.brandLogo, alt: 'Logo ' + (b.name || State.me.workspaceName) }));
+      });
+    }
+    return el;
+  },
+  refreshBrand() { const el = $('#brand-mark'); if (el) el.replaceWith(App.brandMark()); },
   renderRoute() {
     const content = $('#content');
     if (!content || !State.me) return; // belum login: halaman aplikasi tidak dirender (mis. hash #/links di beranda publik)
@@ -553,7 +568,10 @@ Pages.qr = (c, r) => {
     if (r.params.asset) { try { const full = await callApi('link.get', { id: link.id }); asset = full.codes.find((x) => x.id === r.params.asset) || null; } catch (e) { asset = null; } }
     const dz = Object.assign({ size: 512, margin: 4, fg: '#000000', bg: '#ffffff', ecl: 'M', logo: false, content: 'short', label: '' }, asset ? asset.design : {});
     let format = asset ? asset.format : 'qr';
-    let logoImg = null, logoUrl = '';
+    let logoImg = null, logoUrl = '', logoSrc = 'none'; // none | ws | file
+    const wsLogo = await Brand.qrLogoImg().catch(() => null);
+    const wsLogoUrl = wsLogo ? await Brand.qrLogoUrl() : '';
+    if (wsLogo && (!asset || dz.logo)) { logoImg = wsLogo; logoUrl = wsLogoUrl; logoSrc = 'ws'; }
     const sel = h('select', { id: 'qr-link', 'aria-label': 'Pilih shortlink' }, pg.rows.map((l) => h('option', { value: l.id, selected: l.id === link.id ? true : null }, l.title + ' (/' + l.slug + ')')));
     const ctrl = h('form', { novalidate: true, class: 'form-grid', onsubmit: (e) => e.preventDefault() },
       h('div', { class: 'field span-2' }, h('label', { for: 'qr-link' }, 'Shortlink'), sel),
@@ -563,7 +581,13 @@ Pages.qr = (c, r) => {
       field('margin', 'Margin / zona tenang (modul)', { type: 'number', min: 0, max: 16, value: dz.margin }),
       field('fg', 'Warna kode', { type: 'color', value: dz.fg }), field('bg', 'Warna latar', { type: 'color', value: dz.bg }),
       field('ecl', 'Koreksi error (QR)', { type: 'select', value: dz.ecl, options: [['L', 'L — 7%'], ['M', 'M — 15%'], ['Q', 'Q — 25%'], ['H', 'H — 30% (untuk logo)']] }),
-      h('div', { class: 'field' }, h('label', { for: 'qr-logo' }, 'Logo tengah (opsional, QR)'), h('input', { id: 'qr-logo', type: 'file', accept: 'image/png,image/jpeg,image/svg+xml' }), h('div', { class: 'hint' }, 'Logo diproses di perangkat Anda, tidak diunggah.')),
+      h('div', { class: 'field' }, h('label', { for: 'qr-logo-src' }, 'Logo tengah (QR)'),
+        h('select', { id: 'qr-logo-src', 'aria-label': 'Sumber logo tengah' },
+          h('option', { value: 'none', selected: logoSrc === 'none' ? true : null }, 'Tanpa logo'),
+          wsLogo ? h('option', { value: 'ws', selected: logoSrc === 'ws' ? true : null }, 'Logo QR ruang kerja') : null,
+          h('option', { value: 'file' }, 'Pilih berkas sekali pakai…')),
+        h('input', { id: 'qr-logo', type: 'file', accept: LOGO_TYPES.join(','), hidden: true, 'aria-label': 'Berkas logo sekali pakai' }),
+        h('div', { class: 'hint' }, wsLogo ? 'Logo QR ruang kerja diatur di menu Brand & Logo.' : (can.admin() ? 'Unggah logo tetap di menu ' : 'Admin dapat mengunggah logo tetap di menu ') + 'Brand & Logo. Berkas sekali pakai diproses di perangkat Anda, tidak diunggah.')),
       field('label', 'Teks di bawah barcode', { maxlength: 60, value: dz.label, placeholder: '(kosongkan = isi kode)' }));
     const cv = h('canvas', { 'aria-label': 'Pratinjau kode' });
     const checks = h('ul', { class: 'small', style: 'padding-left:18px' });
@@ -619,12 +643,19 @@ Pages.qr = (c, r) => {
     ctrl.addEventListener('input', debounce(redraw, 200));
     ctrl.addEventListener('change', redraw);
     sel.addEventListener('change', () => { link = pg.rows.find((x) => x.id === sel.value); redraw(); });
-    $('#qr-logo', ctrl).addEventListener('change', async (e) => {
-      const f = e.target.files[0];
-      if (!f) { logoImg = null; logoUrl = ''; return redraw(); }
-      if (f.size > 1048576) { toast('Logo maksimal 1 MB.', 'bad'); e.target.value = ''; return; }
-      try { logoImg = await fileToImage(f); logoUrl = await new Promise((res) => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.readAsDataURL(f); }); redraw(); }
-      catch (er) { toastErr(er); }
+    const fileIn = $('#qr-logo', ctrl), srcSel = $('#qr-logo-src', ctrl);
+    srcSel.addEventListener('change', () => {
+      if (srcSel.value === 'ws') { logoImg = wsLogo; logoUrl = wsLogoUrl; }
+      else if (srcSel.value === 'none') { logoImg = null; logoUrl = ''; }
+      else { fileIn.value = ''; fileIn.click(); return; }
+      redraw();
+    });
+    fileIn.addEventListener('change', async (e) => {
+      e.stopPropagation();
+      const f = fileIn.files[0];
+      if (!f) return;
+      try { logoUrl = await logoToPng(f, 512); logoImg = await dataUrlToImage(logoUrl); redraw(); }
+      catch (er) { toastErr(er); fileIn.value = ''; }
     });
     redraw();
   });
