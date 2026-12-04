@@ -126,6 +126,18 @@ function icon(name, size) {
   return h('span', { 'aria-hidden': 'true', style: 'display:inline-flex', html: '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + (ICONS[name] || '') + '</svg>' });
 }
 
+/** Logo + nama brand untuk halaman publik (beranda, login, harga, verifikasi). Kembali ke logo bawaan bila logo gagal dimuat. */
+function publicBrandMark() {
+  const b = BOOT.brand || {};
+  const mark = h('span', { class: 'brand-logo' }, icon('shield', 20));
+  if (b.logo) {
+    const img = h('img', { src: b.logo, alt: '' });
+    img.addEventListener('error', () => { mark.className = 'brand-logo'; mark.replaceChildren(icon('shield', 20)); });
+    mark.className = 'brand-logo custom'; mark.replaceChildren(img);
+  }
+  return h('div', { class: 'brand' }, mark, h('span', { class: 'brand-name', text: b.name || BOOT.appName }));
+}
+
 /* ---------- Format lokal ---------- */
 const fmtDT = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const fmtD = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', day: '2-digit', month: 'short', year: 'numeric' });

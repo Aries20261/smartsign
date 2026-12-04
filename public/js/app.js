@@ -61,7 +61,8 @@ const App = {
       NAV.map((g) => [h('div', { class: 'nav-group', text: g.group }),
         g.items.filter((it) => it[3].indexOf(me.role) >= 0).map((it) => h('a', { href: '#/' + it[0], dataset: { nav: it[0] } }, icon(it[2]), it[1]))]),
       can.superadmin() ? h('a', { href: '#/platform', dataset: { nav: 'platform' } }, icon('gear'), 'Platform (superadmin)') : null);
-    const sidebar = h('aside', { class: 'sidebar', id: 'sidebar' }, App.brandMark(), navEl);
+    const sidebar = h('aside', { class: 'sidebar', id: 'sidebar' }, App.brandMark(), navEl,
+      h('div', { class: 'small faint', style: 'padding:16px 10px 4px', title: 'Versi aplikasi yang sedang dimuat' }, 'Versi ' + BOOT.version + (BOOT.build ? ' · ' + BOOT.build : '')));
     const wsSelect = me.workspaces.length > 1 ? h('select', { 'aria-label': 'Ganti ruang kerja', style: 'max-width:220px', onchange: (e) => Actions.switchWs(e.target) },
       me.workspaces.map((w) => h('option', { value: w.workspaceId, selected: w.workspaceId === me.workspaceId ? true : null }, w.nama))) : h('span', { class: 'ws-name', text: me.workspaceName });
     const top = h('header', { class: 'topbar' },
@@ -77,6 +78,8 @@ const App = {
   /** Logo + nama brand di sidebar: logo ruang kerja bila diunggah admin, selain itu logo bawaan aplikasi. */
   brandMark() {
     const b = Brand.info();
+    // Ruang kerja tanpa brand sendiri memakai brand publik platform (bila ada), lalu logo bawaan.
+    if (!b.logoV && !b.name && BOOT.brand && (BOOT.brand.logo || BOOT.brand.name)) { const el = publicBrandMark(); el.id = 'brand-mark'; return el; }
     const mark = h('span', { class: 'brand-logo' }, icon('shield', 20));
     const el = h('div', { class: 'brand', id: 'brand-mark' }, mark, h('span', { class: 'brand-name ellipsis', text: b.name || BOOT.appName }));
     if (b.logoV) {
@@ -138,7 +141,7 @@ Pages.notFound = (c) => c.appendChild(emptyState('help', 'Halaman tidak ditemuka
 const Auth = {
   frame(root, title, sub, body, foot) {
     root.appendChild(h('div', { class: 'auth-wrap' }, h('div', { class: 'card auth-card' },
-      h('div', { class: 'brand' }, h('span', { class: 'brand-logo' }, icon('shield', 20)), BOOT.appName),
+      publicBrandMark(),
       h('h1', { style: 'text-align:center;font-size:1.25rem', text: title }), sub ? h('p', { class: 'muted', style: 'text-align:center', text: sub }) : null, body, foot || null,
       h('p', { style: 'text-align:center;margin-top:14px' }, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => Auth.setView('home') }, '← Kembali ke beranda')))));
   },

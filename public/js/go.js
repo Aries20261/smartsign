@@ -3,6 +3,14 @@
 (function () {
   var B = JSON.parse(document.getElementById('boot').textContent || '{}');
   var V = B.view;
+  (function brandHead() { // logo + nama brand platform di atas kartu; logo bawaan tidak ditampilkan di sini
+    var br = B.brand || {};
+    if (!br.logo && !br.name) return;
+    var head = document.createElement('div'); head.className = 'brand';
+    if (br.logo) { var im = document.createElement('img'); im.src = br.logo; im.alt = ''; im.onerror = function () { im.remove(); }; head.appendChild(im); }
+    var nm = document.createElement('span'); nm.textContent = br.name || B.appName; head.appendChild(nm);
+    var main = document.getElementById('card'); main.parentNode.insertBefore(head, main);
+  })();
   var card = document.getElementById('card');
   function el(tag, attrs, kids) {
     var e = document.createElement(tag);

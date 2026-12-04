@@ -5,7 +5,7 @@ const PublicPages = {};
 function publicFrame(root, title, wide) {
   const card = h('div', { class: 'card', style: 'width:100%;max-width:' + (wide ? '980px' : '520px') });
   root.appendChild(h('div', { class: 'auth-wrap', style: 'align-items:start' }, h('div', { style: 'width:100%;display:flex;flex-direction:column;align-items:center;gap:12px' },
-    h('div', { class: 'brand' }, h('span', { class: 'brand-logo' }, icon('shield', 20)), BOOT.appName), card,
+    publicBrandMark(), card,
     h('p', { class: 'small faint', style: 'text-align:center;max-width:560px' }, 'Waspadai penipuan: ' + BOOT.appName + ' tidak pernah meminta password, PIN, atau kode OTP Anda lewat telepon atau chat.'))));
   if (title) card.appendChild(h('h1', { text: title }));
   return card;
